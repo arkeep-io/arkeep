@@ -211,6 +211,9 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           ARKEEP_PACKAGES_SIGNING_KEY_FILE: ${{ runner.temp }}/packages-signing-key.asc
+          # Optional: without it GoReleaser still renders the AUR PKGBUILD in
+          # dist/ but skips pushing it (see aurs in .goreleaser.yml).
+          AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
 
       - name: Remove the package signing key
         if: ${{ always() }}
