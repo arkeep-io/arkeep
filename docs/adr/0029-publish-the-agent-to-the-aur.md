@@ -31,13 +31,18 @@ produces the agent archives for Linux and has a native AUR publisher
   attached to the release, with their SHA-256 from the same build: it
   downloads nothing else. It declares every architecture pacman knows among
   those archives (x86_64, aarch64, armv7h).
-- The package installs the binary to `/usr/bin`, the unit from
-  `deploy/systemd/arkeep-agent.service` and an `/etc/arkeep/agent.env`
-  template (mode 600, declared in `backup=`). **The unit is used as is**, apart
-  from the binary path: a change the package needs goes into the upstream
-  unit, so every installation runs the same service definition.
-- Publishing needs the `AUR_SSH_PRIVATE_KEY` repository secret, the private
-  half of a dedicated key registered on the maintainers' AUR account. Without
+- The package installs **the same files as the `.deb` and `.rpm` packages**
+  ([0020](0020-publish-the-agent-packages-in-an-apt-and-rpm-repository-on-cloudflare-r2.md)):
+  the binary in `/usr/bin`, the unit `deploy/systemd/arkeep-agent.service`
+  unchanged with the drop-in `deploy/packaging/agent/package.conf` for that
+  path, and the configuration template `deploy/packaging/agent/agent.env` as
+  `/etc/arkeep/agent.env` (mode 600, declared in `backup=`). The agent
+  archives carry these two files so that the PKGBUILD, which only downloads
+  the archives, can install them. A change the packages need goes into these
+  shared files, so every packaged installation runs the same service.
+- Publishing needs the `AUR_SSH_PRIVATE_KEY` secret of the `release`
+  environment, like the other publishing credentials, the private half of a
+  dedicated key registered on the maintainers' AUR account. Without
   it, GoReleaser still renders the PKGBUILD in `dist/` and skips the push, so a
   release never fails because of the AUR. Pre-releases are never pushed
   (`skip_upload: auto`): pacman rejects `-` in `pkgver`, and AUR users expect
@@ -51,8 +56,9 @@ produces the agent archives for Linux and has a native AUR publisher
   system upgrades, without a manual step from the maintainers.
 - The AUR package is tied to an AUR account owned by the maintainers. Losing
   the key or the account blocks updates until a new key is registered.
-- The package follows the upstream systemd unit: changing it changes the
-  behavior of Arch installations at the next release.
+- The package follows the shared unit, drop-in and template: changing them
+  changes Arch installations at the next release, like the `.deb` and `.rpm`
+  ones.
 - A failed push leaves the release complete but the AUR one version behind.
   The PKGBUILD in `dist/` can be pushed again by hand.
 
@@ -65,14 +71,12 @@ produces the agent archives for Linux and has a native AUR publisher
 - **A source package** (`aur_sources`, building with Go on the user's machine)
   — slower installs and a Go toolchain on every machine, for the same
   binaries.
-- **Packaging-specific systemd drop-ins** — every package would diverge from
-  the documented unit.
 
 ## References
 
 - Issue #330, pull request #334.
-- `.goreleaser.yml` (`aurs`), `packaging/aur/arkeep-agent.install`,
-  `.github/workflows/release.yml`.
+- `.goreleaser.yml` (`aurs`, the agent `archives`), `packaging/aur/arkeep-agent.install`,
+  `deploy/packaging/agent/`, `.github/workflows/release.yml`.
 - [AUR submission guidelines](https://wiki.archlinux.org/title/AUR_submission_guidelines).
 - [GoReleaser — Arch User Repositories](https://goreleaser.com/customization/publish/aur/).
 - ADR 0011 (releases), ADR 0013 (dependency pinning).

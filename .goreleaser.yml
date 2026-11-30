@@ -117,6 +117,10 @@ archives:
       - LICENSE
       - README.md
       - deploy/systemd/arkeep-agent.service
+      # The configuration template and the /usr/bin drop-in of the .deb and
+      # .rpm packages: the AUR package (aurs) installs them from here.
+      - deploy/packaging/agent/agent.env
+      - deploy/packaging/agent/package.conf
 
 # .deb and .rpm packages of the agent for linux amd64, arm64 and armv7. Like
 # the archives, their file names carry no version, so that
@@ -201,20 +205,17 @@ aurs:
       - etc/arkeep/agent.env
     install: ./packaging/aur/arkeep-agent.install
     commit_msg_template: "Update to {{ .Version }}"
-    # GoReleaser re-indents every line of this script, so it cannot contain
-    # heredocs.
+    # The package installs the same files as the .deb and .rpm packages (see
+    # nfpms): the upstream unit unchanged, with its drop-in for the /usr/bin
+    # path, and the configuration template, readable by root only since it
+    # holds the agent secret. GoReleaser re-indents every line of this script,
+    # so it cannot contain heredocs.
     package: |-
       install -Dm755 ./arkeep-agent "${pkgdir}/usr/bin/arkeep-agent"
       install -Dm644 ./LICENSE "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
-
-      # The upstream unit targets /usr/local/bin.
-      sed 's#/usr/local/bin/arkeep-agent#/usr/bin/arkeep-agent#' ./deploy/systemd/arkeep-agent.service \
-        | install -Dm644 /dev/stdin "${pkgdir}/usr/lib/systemd/system/arkeep-agent.service"
-
-      # Holds the agent secret: readable by root only, like the agent itself.
-      # The enrollment address is derived from ARKEEP_SERVER_ADDR unless set.
-      printf '%s\n' 'ARKEEP_SERVER_ADDR=localhost:9090' 'ARKEEP_AGENT_SECRET=' '#ARKEEP_SERVER_HTTP_ADDR=https://arkeep.example.com' \
-        | install -Dm600 /dev/stdin "${pkgdir}/etc/arkeep/agent.env"
+      install -Dm644 ./deploy/systemd/arkeep-agent.service "${pkgdir}/usr/lib/systemd/system/arkeep-agent.service"
+      install -Dm644 ./deploy/packaging/agent/package.conf "${pkgdir}/usr/lib/systemd/system/arkeep-agent.service.d/package.conf"
+      install -Dm600 ./deploy/packaging/agent/agent.env "${pkgdir}/etc/arkeep/agent.env"
 
 # dockers_v2 builds one multi-platform image per entry with buildx and
 # pushes the manifest list directly, replacing the deprecated dockers +
