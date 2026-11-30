@@ -10,7 +10,7 @@
 
 services:
   server:
-    image: arkeepio/arkeep-server:v0.12.1
+    image: arkeepio/arkeep-server:v0.13.0
     container_name: arkeep-server
     restart: unless-stopped
     ports:
@@ -74,7 +74,7 @@ services:
   # in your .env file to use PostgreSQL instead of SQLite.
   #
   # postgres:
-  #   image: postgres:17.11-alpine3.24@sha256:b0f9560a2de083e2cc7382e75f808c7381a32852a7ec49117deedb300e552b24
+  #   image: postgres:17.12-alpine3.24@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
   #   container_name: arkeep-postgres
   #   restart: unless-stopped
   #   environment:
