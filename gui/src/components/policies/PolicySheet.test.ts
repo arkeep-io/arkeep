@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises } from '@vue/test-utils'
 import { mountPage, submitForm } from '@/test/mount'
 import { api } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
@@ -49,6 +50,21 @@ describe('PolicySheet', () => {
     expect(wrapper.text()).toContain('At least one destination is required')
     expect(wrapper.text()).toContain('Repository password must be at least 8 characters')
     expect(createBody()).toBeUndefined()
+  })
+
+  it('shows a source error only once the form is submitted', async () => {
+    // Mounted closed and then opened, as in the app: opening resets the form,
+    // and vee-validate validates it silently afterwards.
+    const { wrapper } = await mountPage(PolicySheet, {
+      props: { open: false, policy: null },
+      stubs: { AsyncCombobox: true },
+    })
+    await wrapper.setProps({ open: true })
+    await flushPromises()
+    expect(wrapper.text()).not.toContain('Path is required')
+
+    await submitForm(wrapper)
+    expect(wrapper.text()).toContain('Path is required')
   })
 
   it('rejects a repository password confirmation that does not match', async () => {
