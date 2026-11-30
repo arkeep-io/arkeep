@@ -15,15 +15,15 @@
   },
   "restic": {
     "sha256": {
-      "restic_0.19.1_darwin_amd64.bz2": "c38d579622cf602f665234c5a8c315030b6cf70656028fe6dc29a786b60e5f35",
-      "restic_0.19.1_darwin_arm64.bz2": "7be0a144ccc377880f294204aa271d76e4b79554b42a751151d425ce6ebac143",
-      "restic_0.19.1_linux_amd64.bz2": "f415415624dcc452f2a02b8c33641791a8c6d6d3b65bbb3543fcf9a25151585c",
-      "restic_0.19.1_linux_arm.bz2": "1edc5f67b0dd0d028586ab28c34b4da7522eabce933b3f6cd04f9ea184c2a502",
-      "restic_0.19.1_linux_arm64.bz2": "a5f64aaab53d51e311fa3829124c5b703f2d14cf187d8640b6be3b2b49376465",
-      "restic_0.19.1_linux_mips.bz2": "1b9b7e843ed88b18c2a2730575fa2979e3472cc394e759d29bc2a876966e18ec",
-      "restic_0.19.1_linux_mipsle.bz2": "f07c0d5b0566e84993d24e5cfc43eaa89dd64dca7df34dac0d4b233ed8df7a00",
-      "restic_0.19.1_windows_amd64.zip": "da948ad707ed690426473aaba2046cd61f8f90f6f0e7dab6be0d5796531de67d"
+      "restic_0.20.0_darwin_amd64.bz2": "21f0070ef2bc6f3da2e33c070628e3e026e5237ba5fcddb1f9e0e8cabdd809d5",
+      "restic_0.20.0_darwin_arm64.bz2": "0962c515acd9fb6937a658e9d8505200f72a6a0c6a2d334c0290b8002377dfb7",
+      "restic_0.20.0_linux_amd64.bz2": "0ccd9fa7885074a24603b051e01bf9bd8b5e45d6a1791e9d9887e9e9372107f7",
+      "restic_0.20.0_linux_arm.bz2": "34fcedbb2493ade701e166af0cef5ea3d3f5aad1b0c268c7105e1ec511b7d7e1",
+      "restic_0.20.0_linux_arm64.bz2": "1188daded239bccb5952a01d2ad33e77a0d3dc34f9d9fc1e7fdda618d44938ef",
+      "restic_0.20.0_linux_mips.bz2": "6bb10d25fcef60924f06bed145d1be7f514cd28e1dbcb900106b9a08656eab24",
+      "restic_0.20.0_linux_mipsle.bz2": "7851a4d052054b558c953ad27adeed285c8f2f13cda95ed67056124ca0e775f2",
+      "restic_0.20.0_windows_amd64.zip": "bba9061c3dce081701ab353ec8cb73a78be73b71a538aad560f2d1067602b7fe"
     },
-    "version": "0.19.1"
+    "version": "0.20.0"
   }
 }

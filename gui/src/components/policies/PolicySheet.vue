@@ -316,15 +316,18 @@ type FormValues = z.infer<typeof schema>
 // Form setup
 // ---------------------------------------------------------------------------
 
-const { handleSubmit, resetForm, setValues, errors } = useForm<FormValues>({
+const { handleSubmit, resetForm, setValues, errors, submitCount } = useForm<FormValues>({
   validationSchema: toTypedSchema(schema),
   initialValues: defaultValues(),
 })
 
 // sourceError returns the validation error of one field of source row idx.
 // Source rows are a field array, so their errors are read from the form's
-// error bag (keys like "sources[0].path") rather than from useField.
+// error bag (keys like "sources[0].path") rather than from useField. The bag
+// also holds the errors of the silent validation that follows resetForm, so
+// they are shown only once the form has been submitted, like the other fields.
 function sourceError(idx: number, field: 'path' | 'label'): string | undefined {
+  if (submitCount.value === 0) return undefined
   return (errors.value as Record<string, string | undefined>)[`sources[${idx}].${field}`]
 }
 

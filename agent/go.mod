@@ -5,7 +5,7 @@ go 1.27.0
 toolchain go1.27.4
 
 require (
-	github.com/arkeep-io/arkeep/shared v0.0.0-20261119160919-ad55c3779c1c
+	github.com/arkeep-io/arkeep/shared v0.0.0-20261126105443-3bd54358a1d5
 	github.com/containerd/errdefs v1.0.0
 	github.com/moby/moby/api v1.57.0
 	github.com/moby/moby/client v0.6.3
