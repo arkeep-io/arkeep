@@ -240,7 +240,7 @@ const routes: RouteRecordRaw[] = [
             path: 'api-tokens',
             name: 'settings-api-tokens',
             component: () => import('@/pages/settings/ApiTokensPage.vue'),
-            meta: { breadcrumb: 'API Tokens', requiresRole: 'admin' },
+            meta: { breadcrumb: 'nav.apiTokens', requiresRole: 'admin' },
           },
         ],
       },

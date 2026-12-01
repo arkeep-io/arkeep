@@ -30,7 +30,7 @@ import { Switch } from '@/components/ui/switch'
 import { Separator } from '@/components/ui/separator'
 import { AlertCircle, ArrowLeft, BellRing, Loader2, Pencil, Plus, Send, Trash2 } from '@lucide/vue'
 import { api, apiErrorMessage } from '@/services/api'
-import { PROVIDER_TYPES, providerTypeDef, type ProviderTypeDef } from '@/lib/notificationProviders'
+import { PROVIDER_TYPES, providerTypeDef, sortedProviderTypes, type ProviderTypeDef } from '@/lib/notificationProviders'
 import type { ApiResponse, NotificationProvider, NotificationProviderPriorities } from '@/types'
 
 // ---------------------------------------------------------------------------
@@ -132,6 +132,9 @@ function formValues(def: ProviderTypeDef | null, provider: NotificationProvider 
 
 // Every field key of every service, so each input has its own useField.
 const FIELD_KEYS = [...new Set(PROVIDER_TYPES.flatMap((t) => t.fields.map((f) => f.key)))]
+
+// The service picker, sorted in the UI language.
+const providerTypes = computed(() => sortedProviderTypes())
 
 // initialFields gives every field key a value, as the form expects.
 function initialFields(values: Record<string, string>): Record<string, string> {
@@ -350,7 +353,7 @@ async function confirmDelete() {
 
             <!-- Service picker -->
             <div v-if="!selected" class="grid grid-cols-2 sm:grid-cols-3 gap-2 py-6 px-4">
-                <button v-for="def in PROVIDER_TYPES" :key="def.type" type="button"
+                <button v-for="def in providerTypes" :key="def.type" type="button"
                     :data-testid="`provider-type-${def.type}`"
                     class="flex flex-col items-center gap-2 rounded-lg border p-4 text-sm transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     @click="choose(def)">

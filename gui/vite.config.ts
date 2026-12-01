@@ -83,6 +83,13 @@ export default defineConfig({
       '@': path.resolve(import.meta.dirname, './src'),
     },
   },
+  // vue-i18n feature flags: the GUI uses the Composition API only, so the
+  // legacy API is dropped from the bundle and devtools stay out of production.
+  define: {
+    __VUE_I18N_FULL_INSTALL__: true,
+    __VUE_I18N_LEGACY_API__: false,
+    __INTLIFY_PROD_DEVTOOLS__: false,
+  },
   build: {
     // Output to gui/dist — the Go server embeds this directory via embed.FS
     outDir: 'dist',

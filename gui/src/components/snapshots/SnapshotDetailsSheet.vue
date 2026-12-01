@@ -20,7 +20,7 @@ const props = defineProps<{
     snapshot: Snapshot | null
 }>()
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
 
 const emit = defineEmits<{
     'update:open': [value: boolean]
@@ -42,7 +42,7 @@ interface Section {
 }
 
 function count(n: number): string {
-    return n.toLocaleString()
+    return n.toLocaleString(locale.value)
 }
 
 // sections lists what is known about the snapshot. The backup and file

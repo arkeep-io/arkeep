@@ -35,7 +35,7 @@ const schema = toTypedSchema(
     z.object({
         password: passwordSchema(),
         confirm: z.string(),
-    }).refine((d) => d.password === d.confirm, { path: ['confirm'], message: t('validation.passwordsDoNotMatch') }),
+    }).refine((d) => d.password === d.confirm, { path: ['confirm'], error: () => t('validation.passwordsDoNotMatch') }),
 )
 
 const { handleSubmit, isSubmitting } = useForm({

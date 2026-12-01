@@ -127,12 +127,18 @@ const TYPES: ProviderTypeDef[] = [
   },
 ]
 
-// The service picker lists the services alphabetically, and the generic
-// shoutrrr URL last.
-export const PROVIDER_TYPES: ProviderTypeDef[] = [...TYPES].sort((a, b) =>
-  Number(a.type === 'custom') - Number(b.type === 'custom')
-  || i18n.global.t(a.labelKey).localeCompare(i18n.global.t(b.labelKey), undefined, { sensitivity: 'base' }))
+export const PROVIDER_TYPES: readonly ProviderTypeDef[] = TYPES
+
+// sortedProviderTypes lists the services alphabetically in the UI language,
+// and the generic shoutrrr URL last. It reads the locale at call time, so a
+// computed() around it re-sorts when the language changes.
+export function sortedProviderTypes(): ProviderTypeDef[] {
+  const locale = i18n.global.locale.value
+  return [...TYPES].sort((a, b) =>
+    Number(a.type === 'custom') - Number(b.type === 'custom')
+    || i18n.global.t(a.labelKey).localeCompare(i18n.global.t(b.labelKey), locale, { sensitivity: 'base' }))
+}
 
 export function providerTypeDef(type: string): ProviderTypeDef | undefined {
-  return PROVIDER_TYPES.find((t) => t.type === type)
+  return TYPES.find((t) => t.type === type)
 }

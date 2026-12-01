@@ -213,6 +213,10 @@ const en = {
     retry: 'Retry',
     confirm: 'Confirm',
     search: 'Search',
+    searchEllipsis: 'Search...',
+    selectEllipsis: 'Select...',
+    noneOption: '— None —',
+    noResults: 'No results found.',
     actions: 'Actions',
     status: 'Status',
     name: 'Name',
@@ -243,6 +247,8 @@ const en = {
     listSeparator: ', ',
     skipToContent: 'Skip to content',
     toggleSidebar: 'Toggle sidebar',
+    sidebar: 'Sidebar',
+    sidebarDescription: 'Displays the mobile sidebar.',
     deleting: 'Deleting…',
     saving: 'Saving…',
     liveUnavailable: 'Live updates unavailable',
@@ -468,8 +474,11 @@ const en = {
   dashboard: {
     title: 'Dashboard',
     subtitle: 'Overview of your backup infrastructure.',
+    // The noun follows the checked total, the pronoun the failed count:
+    // "1 of 3 destinations … failed its last check".
     checksFailed:
-      '{failed} of {total} destination with integrity checks failed its last check. | {failed} of {total} destinations with integrity checks failed their last check.',
+      '{failed} of {destinations} with integrity checks failed its last check. | {failed} of {destinations} with integrity checks failed their last check.',
+    checksFailedDestinations: '{n} destination | {n} destinations',
     viewDestinations: 'View destinations',
     agents: 'Agents',
     online: 'online',
@@ -671,7 +680,8 @@ const en = {
     deleteFailed: 'Failed to delete destination',
   },
   destinationDetail: {
-    backToDestinations: 'Back to destinations',    type: 'Type: {type}',
+    backToDestinations: 'Back to destinations',
+    type: 'Type: {type}',
     usedBy: 'Used by {n} policy | Used by {n} policies',
     inUseSince: 'In use since {since} by',
     thisJob: 'this job',
@@ -770,14 +780,14 @@ const en = {
     orEnterNames: 'or enter names manually below.',
     selectAgentFirst: 'Select an agent first to load available volumes.',
     volumePlaceholder: 'e.g. postgres_data',
-    commandPlaceholder: 'pg_dump -U postgres mydb | gzip',
+    commandPlaceholder: "pg_dump -U postgres mydb {'|'} gzip",
     commandHelp:
       'Runs on the agent; its output is streamed directly into the backup — no temporary file is ever written. A non-zero exit code aborts the backup.',
     pathPlaceholder: 'e.g. /var/lib/data',
     schedule: 'Schedule',
     schedulePresets: {
       everyHour: 'Every hour',
-      dailyAt: 'Daily at 02:00',
+      dailyAt: 'Daily at {time}',
       dailyAtMidnight: 'Daily at midnight',
       weeklySunday: 'Weekly (Sunday)',
       weeklyMonday: 'Weekly (Monday)',
@@ -923,7 +933,7 @@ const en = {
     hostKey: 'Host Key',
     recommended: '(recommended)',
     hostKeyHelp:
-      'Paste the output of ssh-keyscan -p {port} {host}, run from a network you trust. Agents then refuse a server presenting another key.',
+      'Paste the output of {command}, run from a network you trust. Agents then refuse a server presenting another key.',
     hostKeyWarning:
       "Without a host key the server's identity is not verified: whoever sits on the network path could receive the credentials and the backups.",
     restUrl: 'REST Server URL',
@@ -1271,7 +1281,9 @@ const en = {
     showing: 'Showing {from}–{to} of {total} jobs',
   },
   jobDetail: {
-    backToJobs: 'Back to jobs',    title: 'Job Detail',
+    backToJobs: 'Back to jobs',
+    title: 'Job Detail',
+    startedBy: 'Started by {user}',
     cancelling: 'Cancelling…',
     cancelJob: 'Cancel Job',
     waitingBody:

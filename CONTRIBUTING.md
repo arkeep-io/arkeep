@@ -85,7 +85,7 @@ the same locally.
 - `api<T>()` is the HTTP client (`services/api.ts`) — use it for all API calls.
 - Every user-facing string goes through `t()` from vue-i18n: add new or changed
   copy to `src/i18n/locales/en.ts` and `src/i18n/locales/zh-CN.ts` in the same
-  change. `en` is the source locale and the fallback — see
+  change. `en` is the source locale and the fallback, see
   [ADR 0029](docs/adr/0029-translate-the-gui-with-vue-i18n.md).
 - Run `task lint` before submitting.
 

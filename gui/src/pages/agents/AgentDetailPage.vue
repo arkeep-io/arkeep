@@ -293,10 +293,11 @@ function formatDate(date: string | null): string {
 // Chart configuration — colours from the design-system palette
 // ---------------------------------------------------------------------------
 
+// Labels are getters so the legend and tooltips follow a language change.
 const metricsChartConfig = {
-    cpu: { label: t('agentDetail.cpu'), color: 'var(--chart-2)' }, // teal
-    mem: { label: t('agentDetail.memory'), color: 'var(--chart-3)' }, // warm yellow
-    disk: { label: t('agentDetail.disk'), color: 'var(--chart-4)' }, // violet
+    cpu: { get label() { return t('agentDetail.cpu') }, color: 'var(--chart-2)' }, // teal
+    mem: { get label() { return t('agentDetail.memory') }, color: 'var(--chart-3)' }, // warm yellow
+    disk: { get label() { return t('agentDetail.disk') }, color: 'var(--chart-4)' }, // violet
 } satisfies ChartConfig
 
 // componentToString must be called during setup (it calls useId internally).
@@ -421,7 +422,7 @@ useLiveRefresh((c) => c.type === 'agents' && (c.id === agentId || c.id === ''), 
                 </p>
             </div>
             <div class="p-4 border rounded-md">
-<p class="text-xs text-muted-foreground uppercase tracking-wide mb-1">{{ t('agentDetail.version') }}</p>
+                <p class="text-xs text-muted-foreground uppercase tracking-wide mb-1">{{ t('agentDetail.version') }}</p>
                 <div class="flex items-center gap-1.5">
                     <p class="text-sm font-mono font-medium">{{ mergedAgent.version || '—' }}</p>
                     <AgentToolsIndicator :restic-version="mergedAgent.restic_version"

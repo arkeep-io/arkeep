@@ -30,15 +30,15 @@ export function isHttpURL(v: string): boolean {
 // keep-last/hourly/daily/weekly/monthly/yearly value of a retention.
 export const MAX_RETENTION_KEEP = 1000
 
-// passwordSchema is the rule for every new local account password. It is a
-// factory so the message follows the currently selected locale.
+// passwordSchema is the rule for every new local account password. Its
+// message is translated when the rule fails, so it follows the language
+// selected at that moment.
 export function passwordSchema() {
   return z
     .string()
-    .min(
-      MIN_PASSWORD_LENGTH,
-      i18n.global.t('validation.passwordMin', { min: MIN_PASSWORD_LENGTH }),
-    )
+    .min(MIN_PASSWORD_LENGTH, {
+      error: () => i18n.global.t('validation.passwordMin', { min: MIN_PASSWORD_LENGTH }),
+    })
 }
 
 // integerInRange validates a number input holding a whole number between min
@@ -46,17 +46,18 @@ export function passwordSchema() {
 // disables a feature, so it must be typed on purpose.
 export function integerInRange(min: number, max: number) {
   const { t } = i18n.global
-  const message = t('validation.wholeNumberBetween', { min, max })
+  // Translated when the rule fails, so it follows the selected language.
+  const message = () => t('validation.wholeNumberBetween', { min, max })
   return z.preprocess(
     (v) => (v === '' || v === null || v === undefined ? undefined : Number(v)),
     z
       .number({
         error: (issue) =>
-          issue.input === undefined ? t('validation.valueRequired') : message,
+          issue.input === undefined ? t('validation.valueRequired') : message(),
       })
-      .int(message)
-      .min(min, message)
-      .max(max, message),
+      .int({ error: message })
+      .min(min, { error: message })
+      .max(max, { error: message }),
   )
 }
 

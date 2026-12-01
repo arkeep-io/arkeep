@@ -127,6 +127,14 @@ function refreshAll(options: FetchOptions = {}) {
 // Actions
 // ---------------------------------------------------------------------------
 
+// sourceTypeLabel names a source type as the policy form's type selector does.
+function sourceTypeLabel(type: string): string {
+    if (type === 'directory') return t('policySheet.directory')
+    if (type === 'docker-volume') return t('policySheet.dockerVolume')
+    if (type === 'command') return t('policySheet.commandStdin')
+    return type
+}
+
 async function triggerPolicy() {
     triggerLoading.value = true
     error.value = null
@@ -229,7 +237,9 @@ useLiveRefresh((c) => c.type === 'policies' && (c.id === policyId || c.id === ''
                             </Badge>
                         </div>
                         <p class="mt-0.5 text-sm text-muted-foreground">
-                            {{ t('policyDetail.agent', { name: policy.agent_name || '—' }) }}
+                            <i18n-t keypath="policyDetail.agent" scope="global">
+                                <template #name><span class="font-medium text-foreground">{{ policy.agent_name || '—' }}</span></template>
+                            </i18n-t>
                         </p>
                     </template>
                 </div>
@@ -279,7 +289,7 @@ useLiveRefresh((c) => c.type === 'policies' && (c.id === policyId || c.id === ''
         </div>
         <div v-else-if="policy" class="grid grid-cols-2 gap-4 sm:grid-cols-4">
             <div class="p-4 border rounded-md">
-<p class="text-xs text-muted-foreground uppercase tracking-wide mb-1">{{ t('policyDetail.schedule') }}</p>
+                <p class="text-xs text-muted-foreground uppercase tracking-wide mb-1">{{ t('policyDetail.schedule') }}</p>
                 <p class="text-sm font-mono font-medium" :title="policy.schedule">{{ scheduleLabel(policy.schedule) }}</p>
             </div>
             <div class="p-4 border rounded-md">
@@ -318,7 +328,7 @@ useLiveRefresh((c) => c.type === 'policies' && (c.id === policyId || c.id === ''
                                 data-testid="command-hidden">{{ t('policyDetail.commandHidden') }}</p>
                             <p v-else class="text-sm font-mono truncate">{{ src.path }}</p>
                             <p v-if="src.label" class="text-xs text-muted-foreground">{{ src.label }}</p>
-                            <p v-else class="text-xs text-muted-foreground">{{ src.type }}</p>
+                            <p v-else class="text-xs text-muted-foreground">{{ sourceTypeLabel(src.type) }}</p>
                         </div>
                     </div>
                 </div>

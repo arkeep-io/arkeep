@@ -333,9 +333,9 @@ useLiveRefresh((c) => c.type === 'jobs' && (c.id === jobId || c.id === ''), () =
         <!-- Repair parameters and requester (ADR 0026) -->
         <div v-if="!loading && job && (job.params || job.requested_by)"
             class="border rounded-md p-4 flex flex-col gap-1 text-sm" data-testid="job-params">
-            <p v-if="job.requested_by" class="text-muted-foreground">
-                Started by <span class="text-foreground">{{ job.requested_by }}</span>
-            </p>
+            <i18n-t v-if="job.requested_by" keypath="jobDetail.startedBy" tag="p" scope="global" class="text-muted-foreground">
+                <template #user><span class="text-foreground">{{ job.requested_by }}</span></template>
+            </i18n-t>
             <p v-for="line in (job.params ? formatParams(job.params) : [])" :key="line" class="font-mono text-xs">
                 {{ line }}
             </p>

@@ -115,7 +115,9 @@ function onOpenChange(value: boolean) {
             <SheetHeader>
                 <SheetTitle>{{ t('agentSheet.title') }}</SheetTitle>
                 <SheetDescription>
-                    {{ t('agentSheet.description', { name: props.agent.hostname || props.agent.name }) }}
+                    <i18n-t keypath="agentSheet.description" scope="global">
+                        <template #name><strong>{{ props.agent.hostname || props.agent.name }}</strong></template>
+                    </i18n-t>
                 </SheetDescription>
             </SheetHeader>
 

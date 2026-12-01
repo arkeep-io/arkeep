@@ -294,7 +294,9 @@ useLiveRefresh((c) => c.type === 'jobs' || (c.type === 'destinations' && (c.id =
                             </Badge>
                         </div>
                         <p class="mt-0.5 text-sm text-muted-foreground">
-                            {{ t('destinationDetail.type', { type: typeLabel(destination.type) }) }}
+                            <i18n-t keypath="destinationDetail.type" scope="global">
+                                <template #type><span class="font-medium text-foreground uppercase">{{ typeLabel(destination.type) }}</span></template>
+                            </i18n-t>
                             <span v-if="destination.policy_count > 0">
                                 · {{ t('destinationDetail.usedBy', destination.policy_count, { named: { n: destination.policy_count } }) }}
                             </span>
@@ -374,7 +376,7 @@ useLiveRefresh((c) => c.type === 'jobs' || (c.type === 'destinations' && (c.id =
                 <p class="text-sm font-medium">{{ formatBytes(destination.repo_size_bytes) }}</p>
             </div>
             <div class="p-4 border rounded-md">
-<p class="text-xs text-muted-foreground uppercase tracking-wide mb-1">{{ t('destinationDetail.retentionSchedule') }}</p>
+                <p class="text-xs text-muted-foreground uppercase tracking-wide mb-1">{{ t('destinationDetail.retentionSchedule') }}</p>
                 <p class="text-sm font-mono font-medium" :title="destination.retention_schedule">
                     {{ destination.append_only || !destination.retention_enabled ? '—' : (scheduleLabel(destination.retention_schedule) || t('destinationDetail.notScheduled')) }}
                 </p>
@@ -440,7 +442,9 @@ useLiveRefresh((c) => c.type === 'jobs' || (c.type === 'destinations' && (c.id =
                     </div>
                 </div>
                 <p class="text-xs text-muted-foreground">
-                    {{ t('destinationDetail.agent', { name: destination.retention_agent_name || '—' }) }}
+                    <i18n-t keypath="destinationDetail.agent" scope="global">
+                        <template #name><span class="font-medium text-foreground">{{ destination.retention_agent_name || '—' }}</span></template>
+                    </i18n-t>
                 </p>
             </template>
         </div>
@@ -462,7 +466,7 @@ useLiveRefresh((c) => c.type === 'jobs' || (c.type === 'destinations' && (c.id =
                     <span class="text-sm font-medium">{{ checkModeLabel(destination) }}</span>
                 </div>
                 <div class="flex items-center justify-between">
-<span class="text-xs text-muted-foreground">{{ t('destinationDetail.schedule') }}</span>
+                    <span class="text-xs text-muted-foreground">{{ t('destinationDetail.schedule') }}</span>
                     <span class="text-sm font-mono font-medium" :title="destination.check_schedule">{{ scheduleLabel(destination.check_schedule) || t('destinationDetail.notScheduled') }}</span>
                 </div>
             </div>

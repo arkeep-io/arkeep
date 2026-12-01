@@ -1,4 +1,7 @@
-import cronstrue from 'cronstrue/i18n'
+import cronstrue from 'cronstrue'
+// Registers the Simplified Chinese locale with cronstrue. cronstrue/i18n
+// would bundle every cronstrue locale (about 190 KB minified).
+import 'cronstrue/locales/zh_CN'
 import { i18n } from '@/i18n'
 
 // The server parses schedules with robfig/cron's standard parser

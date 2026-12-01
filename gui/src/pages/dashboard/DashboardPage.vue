@@ -79,13 +79,14 @@ const recentJobs = ref<Job[]>([])
 // Chart configuration — colours come from the design-system CSS variables.
 // ---------------------------------------------------------------------------
 
+// Labels are getters so the legend and tooltips follow a language change.
 const jobsChartConfig = {
-    succeeded: { label: t('dashboard.chartSucceeded'), color: 'var(--chart-2)' },
-    failed: { label: t('dashboard.chartFailed'), color: 'var(--chart-5)' },
+    succeeded: { get label() { return t('dashboard.chartSucceeded') }, color: 'var(--chart-2)' },
+    failed: { get label() { return t('dashboard.chartFailed') }, color: 'var(--chart-5)' },
 } satisfies ChartConfig
 
 const sizeChartConfig = {
-    size: { label: t('dashboard.chartBackedUp'), color: 'var(--chart-1)' }, // brand primary; unit shown in the card title
+    size: { get label() { return t('dashboard.chartBackedUp') }, color: 'var(--chart-1)' }, // brand primary; unit shown in the card title
 } satisfies ChartConfig
 
 // ---------------------------------------------------------------------------
@@ -224,8 +225,11 @@ useLiveRefresh(['jobs', 'agents', 'policies', 'destinations', 'snapshots'], fetc
         <Alert v-if="(data?.checks_failed ?? 0) > 0" variant="destructive">
             <AlertCircle class="size-4" />
             <AlertDescription class="flex flex-wrap items-center gap-x-2">
-                {{ t('dashboard.checksFailed', data?.checks_enabled ?? 0, {
-                    named: { failed: data?.checks_failed, total: data?.checks_enabled },
+                {{ t('dashboard.checksFailed', data?.checks_failed ?? 0, {
+                    named: {
+                        failed: data?.checks_failed,
+                        destinations: t('dashboard.checksFailedDestinations', data?.checks_enabled ?? 0),
+                    },
                 }) }}
                 <RouterLink to="/destinations" class="underline underline-offset-4 font-medium">{{ t('dashboard.viewDestinations') }}</RouterLink>
             </AlertDescription>

@@ -145,7 +145,7 @@ const credSchemas: Record<DestType, z.ZodObject<any>> = {
 
 const RETENTION_SCHEDULE_PRESETS = computed(() => [
     { label: t('policySheet.schedulePresets.everyHour'), value: '0 * * * *' },
-    { label: t('policySheet.schedulePresets.dailyAt'), value: '0 2 * * *' },
+    { label: t('policySheet.schedulePresets.dailyAt', { time: '02:00' }), value: '0 2 * * *' },
     { label: t('policySheet.schedulePresets.dailyAtMidnight'), value: '0 0 * * *' },
     { label: t('policySheet.schedulePresets.weeklySunday'), value: '0 2 * * 0' },
     { label: t('policySheet.schedulePresets.weeklyMonday'), value: '0 2 * * 1' },
@@ -821,7 +821,9 @@ function onOpenChange(value: boolean) {
                                 :class="sftpHostKeyError ? 'border-destructive focus-visible:ring-destructive/30' : ''" />
                             <FieldError v-if="sftpHostKeyError">{{ sftpHostKeyError }}</FieldError>
                             <p class="text-muted-foreground text-xs">
-                                {{ t('destinationSheet.hostKeyHelp', { port: sftpPort || '22', host: sftpHost || '<host>' }) }}
+                                <i18n-t keypath="destinationSheet.hostKeyHelp" scope="global">
+                                    <template #command><code>ssh-keyscan -p {{ sftpPort || '22' }} {{ sftpHost || '<host>' }}</code></template>
+                                </i18n-t>
                             </p>
                             <p v-if="!sftpHostKey.trim()" data-testid="sftp-host-key-warning"
                                 class="text-amber-600 dark:text-amber-400 text-xs">

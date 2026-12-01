@@ -85,7 +85,7 @@ const passwordForm = useForm({
         new_password: passwordSchema(),
         confirm_password: z.string(),
     }).refine((d) => d.new_password === d.confirm_password, {
-        message: t('validation.passwordsDoNotMatch'),
+        error: () => t('validation.passwordsDoNotMatch'),
         path: ['confirm_password'],
     })),
     initialValues: { current_password: '', new_password: '', confirm_password: '' },
@@ -136,7 +136,7 @@ const submitPassword = passwordForm.handleSubmit(async (values) => {
                 <h1 class="text-2xl font-semibold tracking-tight truncate">{{ auth.user?.display_name }}</h1>
                 <p class="text-sm text-muted-foreground truncate">{{ auth.user?.email }}</p>
                 <div class="flex items-center gap-2 mt-1">
-                    <Badge variant="outline" class="capitalize text-xs">{{ auth.user?.role }}</Badge>
+                    <Badge v-if="auth.user" variant="outline" class="text-xs">{{ auth.user.role === 'admin' ? t('users.roles.admin') : t('users.roles.user') }}</Badge>
                     <Badge v-if="isOIDC" variant="secondary" class="text-xs">SSO</Badge>
                 </div>
             </div>

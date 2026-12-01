@@ -2,9 +2,10 @@
 import { watchEffect } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute } from 'vue-router'
+import { ConfigProvider } from 'reka-ui'
 
 const route = useRoute()
-const { t } = useI18n()
+const { t, locale } = useI18n()
 
 // Keep the tab title in sync with both the current route and the UI language.
 watchEffect(() => {
@@ -19,5 +20,9 @@ watchEffect(() => {
 </script>
 
 <template>
-  <RouterView />
+  <!-- Reka UI components (the date picker's month and weekday names) follow
+       the UI language. -->
+  <ConfigProvider :locale="locale">
+    <RouterView />
+  </ConfigProvider>
 </template>

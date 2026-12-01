@@ -404,7 +404,7 @@ const { value: scheduleValue, errorMessage: scheduleError } = useField<string>('
 
 const SCHEDULE_PRESETS = computed(() => [
   { label: t('policySheet.schedulePresets.everyHour'), value: '0 * * * *' },
-  { label: t('policySheet.schedulePresets.dailyAt'), value: '0 2 * * *' },
+  { label: t('policySheet.schedulePresets.dailyAt', { time: '02:00' }), value: '0 2 * * *' },
   { label: t('policySheet.schedulePresets.dailyAtMidnight'), value: '0 0 * * *' },
   { label: t('policySheet.schedulePresets.weeklySunday'), value: '0 2 * * 0' },
   { label: t('policySheet.schedulePresets.weeklyMonday'), value: '0 2 * * 1' },

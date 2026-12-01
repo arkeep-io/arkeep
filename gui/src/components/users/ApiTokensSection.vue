@@ -28,7 +28,7 @@ import type { ApiResponse, ApiToken, CreatedApiToken } from '@/types'
 // List
 // ---------------------------------------------------------------------------
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
 
 const tokens = ref<ApiToken[]>([])
 const loading = ref(true)
@@ -82,7 +82,9 @@ const copied = ref(false)
 
 const createForm = useForm({
     validationSchema: toTypedSchema(z.object({
-        name: z.string().trim().min(1, t('apiTokens.validation.nameRequired')).max(100, t('apiTokens.validation.max100')),
+        name: z.string().trim()
+            .min(1, { error: () => t('apiTokens.validation.nameRequired') })
+            .max(100, { error: () => t('apiTokens.validation.max100') }),
         expiry: z.string(),
         // The chosen day as "YYYY-MM-DD" when expiry is "custom".
         expiry_date: z.string(),
@@ -118,7 +120,7 @@ const expiresOn = computed<Date | null>(() => {
 })
 
 function formatDay(d: Date): string {
-    return d.toLocaleDateString(undefined, { dateStyle: 'long' })
+    return d.toLocaleDateString(locale.value, { dateStyle: 'long' })
 }
 
 function openCreateDialog(): void {
