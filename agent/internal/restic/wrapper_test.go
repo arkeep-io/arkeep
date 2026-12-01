@@ -806,12 +806,12 @@ func TestBuildCheckArgs(t *testing.T) {
 		want    []string
 		wantErr bool
 	}{
-		{"structure", CheckOptions{Mode: CheckModeStructure}, []string{"check", "--json"}, false},
-		{"subset", CheckOptions{Mode: CheckModeSubset, SubsetPercent: 5}, []string{"check", "--json", "--read-data-subset=5%"}, false},
-		{"subset 100", CheckOptions{Mode: CheckModeSubset, SubsetPercent: 100}, []string{"check", "--json", "--read-data-subset=100%"}, false},
+		{"structure", CheckOptions{Mode: CheckModeStructure}, []string{"check"}, false},
+		{"subset", CheckOptions{Mode: CheckModeSubset, SubsetPercent: 5}, []string{"check", "--read-data-subset=5%"}, false},
+		{"subset 100", CheckOptions{Mode: CheckModeSubset, SubsetPercent: 100}, []string{"check", "--read-data-subset=100%"}, false},
 		{"subset 0", CheckOptions{Mode: CheckModeSubset, SubsetPercent: 0}, nil, true},
 		{"subset 101", CheckOptions{Mode: CheckModeSubset, SubsetPercent: 101}, nil, true},
-		{"full", CheckOptions{Mode: CheckModeFull}, []string{"check", "--json", "--read-data"}, false},
+		{"full", CheckOptions{Mode: CheckModeFull}, []string{"check", "--read-data"}, false},
 		{"unknown mode", CheckOptions{Mode: "deep"}, nil, true},
 		{"empty mode", CheckOptions{}, nil, true},
 	}
@@ -828,74 +828,154 @@ func TestBuildCheckArgs(t *testing.T) {
 	}
 }
 
-// TestParseCheckOutput uses output captured from restic 0.19.1 against a
-// repository with one corrupted pack file.
-func TestParseCheckOutput(t *testing.T) {
-	stdout := `{"message_type":"summary","num_errors":1,"broken_packs":["8beb"],"suggest_repair_index":false,"suggest_prune":false}` + "\n"
-	stderr := `{"message_type":"error","message":"pack 8beb contains 2 errors: [blob a83b: ciphertext verification failed]\n"}
-{"message_type":"error","message":"\nThe repository contains damaged pack files.\n\n"}
-{"message_type":"error","message":"restic repair packs 8beb\nrestic repair snapshots --forget\n\n"}
-{"message_type":"exit_error","code":1,"message":"Fatal: repository contains errors"}
+// TestReadCheckProgress uses the stdout of restic 0.20.0 check --read-data
+// with RESTIC_PROGRESS_FPS set and no terminal (issue #550). The counter
+// without a total and the one past an hour follow restic's format for them.
+func TestReadCheckProgress(t *testing.T) {
+	stdout := `using temporary cache in /tmp/restic-check-cache-2824180028
+create exclusive lock for repository
+repo already locked, waiting up to 0s for the lock
+load indexes
+check all packs
+check snapshots, trees and blobs
+[0:00] 100.00%  2 / 2 snapshots
+read all data
+[0:00] 0.00%  0 / 49 packs
+[0:01] 34.69%  17 / 49 packs
+[1:02:03] 100.00%  49 / 49 packs
+no errors were found
 `
-	got := parseCheckOutput(stdout, stderr)
-	if got.NumErrors != 1 || !slices.Equal(got.BrokenPacks, []string{"8beb"}) {
-		t.Errorf("summary = (%d errors, packs %v), want (1, [8beb])", got.NumErrors, got.BrokenPacks)
+	var got []CheckProgress
+	readCheckProgress(strings.NewReader(stdout), func(p CheckProgress) { got = append(got, p) })
+
+	status := func(phase string, done, total uint64, unit string) CheckProgress {
+		return CheckProgress{MessageType: "check_status", Phase: phase, Done: done, Total: total, Unit: unit}
+	}
+	want := []CheckProgress{
+		status(CheckPhaseIndex, 0, 0, ""),
+		status(CheckPhasePacks, 0, 0, ""),
+		status(CheckPhaseStructure, 0, 0, ""),
+		status(CheckPhaseStructure, 2, 2, "snapshots"),
+		status(CheckPhaseData, 0, 0, ""),
+		status(CheckPhaseData, 0, 49, "packs"),
+		status(CheckPhaseData, 17, 49, "packs"),
+		status(CheckPhaseData, 49, 49, "packs"),
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("progress =\n%+v\nwant\n%+v", got, want)
+	}
+}
+
+// TestReadCheckProgress_SubsetAndUnknownTotal covers the phase line of a
+// subset check and a counter whose total restic does not know.
+func TestReadCheckProgress_SubsetAndUnknownTotal(t *testing.T) {
+	stdout := "[0:00] 100.00%  1 / 1 snapshots\n" + // before any phase: ignored
+		"read 5.0% of data packs\n" +
+		"[0:07]          12 packs\n"
+	var got []CheckProgress
+	readCheckProgress(strings.NewReader(stdout), func(p CheckProgress) { got = append(got, p) })
+
+	want := []CheckProgress{
+		{MessageType: "check_status", Phase: CheckPhaseData},
+		{MessageType: "check_status", Phase: CheckPhaseData, Done: 12, Unit: "packs"},
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("progress = %+v, want %+v", got, want)
+	}
+}
+
+// TestParseCheckErrors uses the stderr of restic 0.20.0 check against a
+// repository with one corrupted pack file (pack and blob IDs shortened).
+func TestParseCheckErrors(t *testing.T) {
+	stderr := `pack 584cc261 contains 2 errors: [blob 655ead86: decrypting blob <data/655ead86> from pack 584cc261 failed: ciphertext verification failed]
+
+The repository contains damaged pack files. These damaged files must be removed to repair the repository. This can be done using the following commands. Please read the troubleshooting guide at https://restic.readthedocs.io/en/stable/077_troubleshooting.html first.
+
+restic repair packs 584cc261 9ab1f0e2
+restic repair snapshots --forget
+
+Damaged pack files can be caused by backend problems, hardware problems or bugs in restic. Please open an issue at https://github.com/restic/restic/issues/new/choose for further troubleshooting!
+Fatal: repository contains errors
+`
+	got := parseCheckErrors(stderr, true)
+	if !got.Damaged {
+		t.Error("Damaged = false, want true")
+	}
+	if !slices.Equal(got.BrokenPacks, []string{"584cc261", "9ab1f0e2"}) {
+		t.Errorf("BrokenPacks = %q, want [584cc261 9ab1f0e2]", got.BrokenPacks)
 	}
 	wantMessages := []string{
-		"pack 8beb contains 2 errors: [blob a83b: ciphertext verification failed]",
-		"The repository contains damaged pack files.",
-		"restic repair packs 8beb\nrestic repair snapshots --forget",
+		"pack 584cc261 contains 2 errors: [blob 655ead86: decrypting blob <data/655ead86> from pack 584cc261 failed: ciphertext verification failed]",
+		"The repository contains damaged pack files. These damaged files must be removed to repair the repository. This can be done using the following commands. Please read the troubleshooting guide at https://restic.readthedocs.io/en/stable/077_troubleshooting.html first.",
+		"restic repair packs 584cc261 9ab1f0e2",
+		"restic repair snapshots --forget",
+		"Damaged pack files can be caused by backend problems, hardware problems or bugs in restic. Please open an issue at https://github.com/restic/restic/issues/new/choose for further troubleshooting!",
 		"Fatal: repository contains errors",
 	}
 	if !slices.Equal(got.Messages, wantMessages) {
 		t.Errorf("Messages = %q, want %q", got.Messages, wantMessages)
 	}
 
-	clean := parseCheckOutput(`{"message_type":"summary","num_errors":0,"broken_packs":null}`, "")
-	if clean.NumErrors != 0 || len(clean.BrokenPacks) != 0 || len(clean.Messages) != 0 {
+	clean := parseCheckErrors("", false)
+	if clean.Damaged || clean.Fatal != "" || len(clean.BrokenPacks) != 0 || len(clean.Messages) != 0 {
 		t.Errorf("clean check = %+v, want an empty result", clean)
 	}
 
-	plain := parseCheckOutput("", "Fatal: wrong password or no key found\n")
-	if !slices.Equal(plain.Messages, []string{"Fatal: wrong password or no key found"}) {
-		t.Errorf("non-JSON stderr Messages = %q, want the raw line", plain.Messages)
+	// A successful check that wrote to stderr has no fatal error.
+	warned := parseCheckErrors("some warning\n", false)
+	if warned.Fatal != "" || !slices.Equal(warned.Messages, []string{"some warning"}) {
+		t.Errorf("successful check with a warning = %+v, want only the message", warned)
 	}
 }
 
-// TestParseCheckOutput_FatalBeforeCheck uses output captured from restic
-// 0.19.1 when check stops before reading the repository. Its summary still
-// counts one error: the result must not claim the repository contains errors.
-func TestParseCheckOutput_FatalBeforeCheck(t *testing.T) {
-	summary := `{"message_type":"summary","num_errors":1,"broken_packs":null,"suggest_repair_index":false,"suggest_prune":false}` + "\n"
+// TestParseCheckErrors_FatalBeforeCheck uses the stderr of restic 0.20.0 when
+// check stops before reading the repository: the result must not claim the
+// repository contains errors, and Fatal holds the whole error.
+func TestParseCheckErrors_FatalBeforeCheck(t *testing.T) {
 	tests := []struct {
 		name   string
 		stderr string
 		want   string
 	}{
 		{
-			name:   "locked by another operation",
-			stderr: `{"message_type":"exit_error","code":11,"message":"unable to create lock in backend: repository is already locked by PID 24 on 7fa21b83-arkeep-agent by root (UID 0, GID 0)\nlock was created at 2026-11-19 23:29:45 (3.04s ago)\nstorage ID d9f189be\nthe ` + "`unlock`" + ` command can be used to remove stale locks"}`,
-			want:   "unable to create lock in backend: repository is already locked by PID 24 on 7fa21b83-arkeep-agent by root (UID 0, GID 0)\nlock was created at 2026-11-19 23:29:45 (3.04s ago)\nstorage ID d9f189be\nthe `unlock` command can be used to remove stale locks",
+			name: "locked by another operation",
+			stderr: "unable to create lock in backend: repository is already locked exclusively by PID 72582 on host by root (UID 0, GID 0)\n" +
+				"lock was created at 2026-12-01 10:15:52 (649.470232ms ago)\n" +
+				"storage ID 6cea6339\n" +
+				"the `unlock` command can be used to remove stale locks\n",
+			want: "unable to create lock in backend: repository is already locked exclusively by PID 72582 on host by root (UID 0, GID 0)\n" +
+				"lock was created at 2026-12-01 10:15:52 (649.470232ms ago)\n" +
+				"storage ID 6cea6339\n" +
+				"the `unlock` command can be used to remove stale locks",
 		},
 		{
 			name:   "wrong password",
-			stderr: `{"message_type":"exit_error","code":12,"message":"Fatal: wrong password or no key found"}`,
+			stderr: "Fatal: wrong password or no key found\n",
 			want:   "Fatal: wrong password or no key found",
 		},
 		{
-			name:   "missing repository",
-			stderr: `{"message_type":"exit_error","code":10,"message":"Fatal: repository does not exist: unable to open config file: stat /repo/config: no such file or directory"}`,
-			want:   "Fatal: repository does not exist: unable to open config file: stat /repo/config: no such file or directory",
+			name: "missing repository",
+			stderr: "Fatal: repository does not exist: unable to open config file: stat /repo/config: no such file or directory\n" +
+				"Is there a repository at the following location?\n" +
+				"/repo\n",
+			want: "Fatal: repository does not exist: unable to open config file: stat /repo/config: no such file or directory\n" +
+				"Is there a repository at the following location?\n" +
+				"/repo",
+		},
+		{
+			name:   "Windows line endings",
+			stderr: "Fatal: wrong password or no key found\r\n",
+			want:   "Fatal: wrong password or no key found",
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := parseCheckOutput(summary, tt.stderr+"\n")
-			if got.NumErrors != 0 {
-				t.Errorf("NumErrors = %d, want 0: the repository was not checked", got.NumErrors)
+			got := parseCheckErrors(tt.stderr, true)
+			if got.Damaged {
+				t.Error("Damaged = true, want false: the repository was not checked")
 			}
-			if !slices.Equal(got.Messages, []string{tt.want}) {
-				t.Errorf("Messages = %q, want %q", got.Messages, []string{tt.want})
+			if got.Fatal != tt.want {
+				t.Errorf("Fatal = %q, want %q", got.Fatal, tt.want)
 			}
 		})
 	}
