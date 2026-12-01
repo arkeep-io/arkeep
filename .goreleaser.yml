@@ -117,6 +117,10 @@ archives:
       - LICENSE
       - README.md
       - deploy/systemd/arkeep-agent.service
+      # The configuration template and the /usr/bin drop-in of the .deb and
+      # .rpm packages: the AUR package (aurs) installs them from here.
+      - deploy/packaging/agent/agent.env
+      - deploy/packaging/agent/package.conf
 
 # .deb and .rpm packages of the agent for linux amd64, arm64 and armv7. Like
 # the archives, their file names carry no version, so that
@@ -179,6 +183,39 @@ nfpms:
 checksum:
   name_template: "checksums.txt"
   algorithm: sha256
+
+# Publishes the agent archives as the AUR package arkeep-agent-bin. GoReleaser
+# picks every Linux architecture pacman knows (x86_64, aarch64, armv7h) from
+# the agent archives. The PKGBUILD is always generated in dist/; it is only
+# pushed when AUR_SSH_PRIVATE_KEY is set, and never for pre-releases.
+aurs:
+  - name: arkeep-agent-bin
+    ids: [agent]
+    homepage: "https://github.com/arkeep-io/arkeep"
+    description: "Arkeep backup agent (restic-based), prebuilt binary"
+    license: "Apache-2.0"
+    private_key: '{{ envOrDefault "AUR_SSH_PRIVATE_KEY" "" }}'
+    git_url: "ssh://aur@aur.archlinux.org/arkeep-agent-bin.git"
+    skip_upload: '{{ if isEnvSet "AUR_SSH_PRIVATE_KEY" }}auto{{ else }}true{{ end }}'
+    provides: [arkeep-agent]
+    conflicts: [arkeep-agent]
+    optdepends:
+      - "docker: automatic container and volume discovery"
+    backup:
+      - etc/arkeep/agent.env
+    install: ./packaging/aur/arkeep-agent.install
+    commit_msg_template: "Update to {{ .Version }}"
+    # The package installs the same files as the .deb and .rpm packages (see
+    # nfpms): the upstream unit unchanged, with its drop-in for the /usr/bin
+    # path, and the configuration template, readable by root only since it
+    # holds the agent secret. GoReleaser re-indents every line of this script,
+    # so it cannot contain heredocs.
+    package: |-
+      install -Dm755 ./arkeep-agent "${pkgdir}/usr/bin/arkeep-agent"
+      install -Dm644 ./LICENSE "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
+      install -Dm644 ./deploy/systemd/arkeep-agent.service "${pkgdir}/usr/lib/systemd/system/arkeep-agent.service"
+      install -Dm644 ./deploy/packaging/agent/package.conf "${pkgdir}/usr/lib/systemd/system/arkeep-agent.service.d/package.conf"
+      install -Dm600 ./deploy/packaging/agent/agent.env "${pkgdir}/etc/arkeep/agent.env"
 
 # dockers_v2 builds one multi-platform image per entry with buildx and
 # pushes the manifest list directly, replacing the deprecated dockers +
@@ -316,6 +353,10 @@ release:
     docker pull arkeepio/arkeep-agent:{{ .Tag }}
     ```
 
+    {{ if and (isEnvSet "AUR_SSH_PRIVATE_KEY") (not .Prerelease) -}}
+    Arch Linux (agent): `yay -S arkeep-agent-bin` ([AUR](https://aur.archlinux.org/packages/arkeep-agent-bin)).
+
+    {{ end -}}
     Kubernetes: `helm install arkeep oci://ghcr.io/arkeep-io/charts/arkeep --version {{ .Version }}`.
 
     Images are published on Docker Hub for `linux/amd64` and `linux/arm64`, and also on GitHub Container Registry (`ghcr.io/arkeep-io/arkeep-server`, `ghcr.io/arkeep-io/arkeep-agent`). Standalone binaries — server for Linux and macOS, agent for Linux (amd64, arm64, armv7, mips, mipsle), macOS and Windows — are attached below. See the [installation docs](https://arkeep.io/docs/installation/docker-compose/) for Docker Compose, binary and Helm setups.
