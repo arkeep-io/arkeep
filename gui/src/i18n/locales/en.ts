@@ -1283,6 +1283,13 @@ const en = {
     live: 'Live',
     filesCount: '{done} / {total} files',
     preparing: 'Preparing...',
+    checkPhase: {
+      index: 'Loading indexes',
+      packs: 'Checking pack files',
+      structure: 'Checking snapshots, trees and blobs',
+      data: 'Reading pack data',
+      unknown: 'Checking repository',
+    },
     logs: 'Logs',
     logsPending: 'Logs will be available after job completion.',
     noLogs: 'No log entries recorded for this job.',

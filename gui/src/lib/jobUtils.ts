@@ -137,16 +137,16 @@ export function progressPercent(percentDone: number | undefined): number {
     return Math.min(Math.max(percentDone! * 100, 0), 100)
 }
 
-const CHECK_PHASE_LABELS: Record<string, string> = {
-    index: 'Loading indexes',
-    packs: 'Checking pack files',
-    structure: 'Checking snapshots, trees and blobs',
-    data: 'Reading pack data',
-}
-
-/** Label of a phase of restic check, from a CheckProgressEvent (#550). */
+/** Translated label of a phase of restic check, from a CheckProgressEvent (#550). */
 export function checkPhaseLabel(phase: string): string {
-    return CHECK_PHASE_LABELS[phase] ?? 'Checking repository'
+    const { t } = i18n.global
+    switch (phase) {
+        case 'index': return t('jobDetail.checkPhase.index')
+        case 'packs': return t('jobDetail.checkPhase.packs')
+        case 'structure': return t('jobDetail.checkPhase.structure')
+        case 'data': return t('jobDetail.checkPhase.data')
+        default: return t('jobDetail.checkPhase.unknown')
+    }
 }
 
 /** Share of the items of a check phase done, as a 0-100 percentage; 0 when the total is unknown. */

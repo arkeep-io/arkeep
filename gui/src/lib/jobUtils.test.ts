@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
+import { i18n } from '@/i18n'
 import { checkPercent, checkPhaseLabel, progressPercent } from './jobUtils'
 
 describe('progressPercent', () => {
@@ -29,6 +30,18 @@ describe('checkPhaseLabel', () => {
 
     it('falls back to a generic label for an unknown phase', () => {
         expect(checkPhaseLabel('later')).toBe('Checking repository')
+    })
+
+    describe('in Chinese', () => {
+        afterEach(() => {
+            i18n.global.locale.value = 'en'
+        })
+
+        it('translates the phases', () => {
+            i18n.global.locale.value = 'zh-CN'
+            expect(checkPhaseLabel('data')).toBe('正在读取 pack 数据')
+            expect(checkPhaseLabel('later')).toBe('正在检查仓库')
+        })
     })
 })
 

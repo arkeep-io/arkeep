@@ -1244,6 +1244,13 @@ const zhCN: MessageSchema = {
     live: '实时',
     filesCount: '{done} / {total} 个文件',
     preparing: '准备中…',
+    checkPhase: {
+      index: '正在加载索引',
+      packs: '正在检查 pack 文件',
+      structure: '正在检查快照、树和 blob',
+      data: '正在读取 pack 数据',
+      unknown: '正在检查仓库',
+    },
     logs: '日志',
     logsPending: '任务完成后可查看日志。',
     noLogs: '此任务没有记录日志。',
