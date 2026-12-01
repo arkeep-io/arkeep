@@ -30,8 +30,8 @@ import { useLiveRefresh } from '@/composables/useLiveRefresh'
 import { api, apiErrorMessage } from '@/services/api'
 import { useWebSocket } from '@/services/websocket'
 import { useAuthStore } from '@/stores/auth'
-import type { ApiResponse, Job, JobLog, JobStatus, JobStatusPayload, JobLogPayload, ResticProgressEvent } from '@/types'
-import { statusVariant, statusClass, statusLabel, statusIcon, formatDate, formatDuration, formatBytes, progressPercent } from '@/lib/jobUtils'
+import type { ApiResponse, Job, JobLog, JobStatus, JobStatusPayload, JobLogPayload, ResticProgressEvent, CheckProgressEvent } from '@/types'
+import { statusVariant, statusClass, statusLabel, statusIcon, formatDate, formatDuration, formatBytes, progressPercent, checkPhaseLabel, checkPercent } from '@/lib/jobUtils'
 import { formatParams } from '@/lib/repair'
 
 // ---------------------------------------------------------------------------
@@ -53,7 +53,7 @@ const logs = ref<JobLog[]>([])
 const loading = ref(true)
 const error = ref<string | null>(null)
 
-const progressData = ref<ResticProgressEvent | null>(null)
+const progressData = ref<ResticProgressEvent | CheckProgressEvent | null>(null)
 const cancelling = ref(false)
 const PROGRESS_KEY = `arkeep:job-progress:${jobId}`
 
@@ -154,13 +154,26 @@ function isResticJson(msg: string): boolean {
     try { return !!JSON.parse(msg)?.message_type } catch { return false }
 }
 
+// replacesProgress reports whether progress should replace the progress shown.
+// A check starts each phase from zero, so its events always do; a backup's
+// percent_done only moves forward.
+function replacesProgress(progress: ResticProgressEvent | CheckProgressEvent): boolean {
+    const shown = progressData.value
+    if (progress.message_type === 'check_status' || !shown || shown.message_type === 'check_status') return true
+    return progress.percent_done >= shown.percent_done
+}
+
 // tryParseProgress returns a ResticProgressEvent only for status/summary types,
-// which carry meaningful percent_done/bytes data for the progress bar.
-function tryParseProgress(msg: string): ResticProgressEvent | null {
+// which carry meaningful percent_done/bytes data for the progress bar, and the
+// CheckProgressEvent of an integrity check.
+function tryParseProgress(msg: string): ResticProgressEvent | CheckProgressEvent | null {
     try {
         const parsed = JSON.parse(msg)
         if (parsed.message_type === 'status' || parsed.message_type === 'summary') {
             return parsed as ResticProgressEvent
+        }
+        if (parsed.message_type === 'check_status') {
+            return parsed as CheckProgressEvent
         }
     } catch {
         // not a progress event
@@ -193,7 +206,7 @@ useWebSocket<JobLogPayload>(`job:${jobId}`, (msg) => {
         const p = msg.payload
         if (isResticJson(p.message)) {
             const progress = tryParseProgress(p.message)
-            if (progress && progress.percent_done >= (progressData.value?.percent_done ?? 0)) {
+            if (progress && replacesProgress(progress)) {
                 progressData.value = progress
                 sessionStorage.setItem(PROGRESS_KEY, JSON.stringify(progress))
             }
@@ -509,7 +522,20 @@ useLiveRefresh((c) => c.type === 'jobs' && (c.id === jobId || c.id === ''), () =
                     {{ t('jobDetail.live') }}
                 </div>
             </div>
-            <template v-if="progressData">
+            <template v-if="progressData?.message_type === 'check_status'">
+                <div class="flex items-center justify-between text-sm">
+                    <span class="font-medium">{{ checkPhaseLabel(progressData.phase) }}</span>
+                    <span v-if="progressData.total > 0" class="text-muted-foreground text-xs tabular-nums">
+                        {{ Math.round(checkPercent(progressData.done, progressData.total)) }}%
+                        - {{ progressData.done }} / {{ progressData.total }} {{ progressData.unit }}
+                    </span>
+                    <span v-else-if="progressData.done > 0" class="text-muted-foreground text-xs tabular-nums">
+                        {{ progressData.done }} {{ progressData.unit }}
+                    </span>
+                </div>
+                <Progress v-if="progressData.total > 0" :model-value="checkPercent(progressData.done, progressData.total)" />
+            </template>
+            <template v-else-if="progressData">
                 <div class="flex items-center justify-between text-sm">
                     <span class="font-medium tabular-nums">{{ Math.round(progressPercent(progressData.percent_done)) }}%</span>
                     <span class="text-muted-foreground text-xs tabular-nums">
