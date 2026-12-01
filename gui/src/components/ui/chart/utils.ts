@@ -2,6 +2,7 @@ import type { ChartConfig } from "."
 import { isClient } from "@vueuse/core"
 import { useId } from "reka-ui"
 import { h, render } from "vue"
+import { i18n } from "@/i18n"
 
 // Simple cache using a Map to store serialized object keys
 const cache = new Map<string, string>()
@@ -30,7 +31,9 @@ export function componentToString<P>(config: ChartConfig, component: Constructor
   // https://unovis.dev/docs/auxiliary/Crosshair#component-props
   return (_data: any, x: number | Date) => {
     const data = "data" in _data ? _data.data : _data
-    const serializedKey = `${id}-${serializeKey(data)}`
+    // The rendered tooltip holds translated labels and formatted numbers, so
+    // the cache entry is per UI language.
+    const serializedKey = `${id}-${i18n.global.locale.value}-${serializeKey(data)}`
     const cachedContent = cache.get(serializedKey)
     if (cachedContent)
       return cachedContent

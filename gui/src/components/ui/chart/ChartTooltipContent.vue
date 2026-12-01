@@ -3,6 +3,7 @@ import type { HTMLAttributes } from "vue"
 import type { ChartConfig } from "."
 import { computed } from "vue"
 import { cn } from "@/lib/utils"
+import { i18n } from "@/i18n"
 
 const props = withDefaults(defineProps<{
   hideLabel?: boolean
@@ -96,7 +97,7 @@ const tooltipLabel = computed(() => {
               </span>
             </div>
             <span v-if="value !== undefined && value !== null" class="text-foreground font-mono font-medium tabular-nums">
-              {{ valueFormatter ? valueFormatter(value) : value.toLocaleString() }}
+              {{ valueFormatter ? valueFormatter(value) : value.toLocaleString(i18n.global.locale.value) }}
             </span>
           </div>
         </div>

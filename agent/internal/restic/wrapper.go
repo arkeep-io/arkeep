@@ -31,6 +31,7 @@ import (
 	"regexp"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -586,21 +587,51 @@ type CheckOptions struct {
 	SubsetPercent int    // 1-100, used by CheckModeSubset only
 }
 
-// CheckResult is the outcome of a restic check: its JSON summary plus the
-// human-readable messages restic wrote to stderr (errors found, the repair
-// commands it suggests, or the reason it could not run at all).
+// CheckResult is the outcome of a restic check, read from what restic wrote
+// to stderr: the errors found, the repair commands it suggests, or the reason
+// it could not run at all.
 type CheckResult struct {
-	NumErrors          int      `json:"num_errors"`
-	BrokenPacks        []string `json:"broken_packs"`
-	SuggestRepairIndex bool     `json:"suggest_repair_index"`
-	SuggestPrune       bool     `json:"suggest_prune"`
-	Messages           []string `json:"-"`
+	// Damaged is set when restic checked the repository and found errors.
+	Damaged bool
+	// BrokenPacks lists the damaged pack files, taken from the
+	// `restic repair packs` command restic suggests.
+	BrokenPacks []string
+	// Messages are the non-empty lines restic wrote to stderr.
+	Messages []string
+	// Fatal is the error that stopped restic, the last paragraph of its
+	// stderr. Empty when the check succeeded.
+	Fatal string
 }
 
-// Check verifies the integrity of the repository (issue #307). The returned
-// CheckResult is filled in whenever restic produced output, including when
-// the check fails — the error then says it failed, the result says why.
-func (w *Wrapper) Check(ctx context.Context, dest Destination, opts CheckOptions) (*CheckResult, error) {
+// Check phases reported in CheckProgress.Phase, in the order restic runs them.
+const (
+	CheckPhaseIndex     = "index"     // loading the repository index
+	CheckPhasePacks     = "packs"     // checking the pack files in the index
+	CheckPhaseStructure = "structure" // checking snapshots, trees and blobs
+	CheckPhaseData      = "data"      // reading pack data (subset and full modes)
+)
+
+// CheckProgress is a live progress update of a check (issue #550). restic
+// check --json reports no progress at all, so Check runs restic in text mode
+// and builds these from its phase and counter lines.
+type CheckProgress struct {
+	MessageType string `json:"message_type"` // always "check_status"
+	Phase       string `json:"phase"`        // one of the CheckPhase constants
+	Done        uint64 `json:"done"`         // items done, when restic counts them
+	Total       uint64 `json:"total"`        // items in the phase, 0 when unknown
+	Unit        string `json:"unit"`         // what restic counts: "snapshots" or "packs"
+}
+
+// checkProgressFPS is how many counter lines per second restic check prints.
+// Without a terminal it prints a counter only once it finishes, unless
+// RESTIC_PROGRESS_FPS asks for updates.
+const checkProgressFPS = "1"
+
+// Check verifies the integrity of the repository (issue #307), calling
+// onProgress as restic moves through its phases (issue #550). The returned
+// CheckResult is filled in whenever restic ran, including when the check
+// fails: the error then says it failed, the result says why.
+func (w *Wrapper) Check(ctx context.Context, dest Destination, opts CheckOptions, onProgress func(CheckProgress)) (*CheckResult, error) {
 	args, err := buildCheckArgs(opts)
 	if err != nil {
 		return nil, err
@@ -609,11 +640,22 @@ func (w *Wrapper) Check(ctx context.Context, dest Destination, opts CheckOptions
 	var result CheckResult
 	err = w.withLockRetry(ctx, dest, func() error {
 		cmd := w.buildCmd(ctx, dest, args)
-		var stdout, stderr strings.Builder
-		cmd.Stdout = &stdout
+		cmd.Env = append(cmd.Env, "RESTIC_PROGRESS_FPS="+checkProgressFPS)
+		stdout, err := cmd.StdoutPipe()
+		if err != nil {
+			return fmt.Errorf("restic: failed to open stdout pipe: %w", err)
+		}
+		var stderr strings.Builder
 		cmd.Stderr = &stderr
-		runErr := cmd.Run()
-		result = parseCheckOutput(stdout.String(), stderr.String())
+		if err := cmd.Start(); err != nil {
+			return fmt.Errorf("restic: failed to start: %w", err)
+		}
+		readCheckProgress(stdout, onProgress)
+		// Drain what is left if reading stopped early, so restic never
+		// blocks on a full pipe.
+		_, _ = io.Copy(io.Discard, stdout)
+		runErr := cmd.Wait()
+		result = parseCheckErrors(stderr.String(), runErr != nil)
 		if runErr != nil {
 			return commandError(runErr, stderr.String())
 		}
@@ -622,9 +664,10 @@ func (w *Wrapper) Check(ctx context.Context, dest Destination, opts CheckOptions
 	return &result, err
 }
 
-// buildCheckArgs builds the restic check arguments for opts.
+// buildCheckArgs builds the restic check arguments for opts. There is no
+// --json: in JSON mode restic check reports no progress (see CheckProgress).
 func buildCheckArgs(opts CheckOptions) ([]string, error) {
-	args := []string{"check", "--json"}
+	args := []string{"check"}
 	switch opts.Mode {
 	case CheckModeStructure:
 	case CheckModeSubset:
@@ -640,52 +683,80 @@ func buildCheckArgs(opts CheckOptions) ([]string, error) {
 	return args, nil
 }
 
-// parseCheckOutput extracts the summary from restic check --json's stdout
-// and the messages from its stderr, where restic writes one JSON object per
-// error ("error", then a final "exit_error"). Lines that are not JSON (older
-// restic versions, warnings) are kept as they are.
-func parseCheckOutput(stdout, stderr string) CheckResult {
-	var result CheckResult
-	for _, line := range strings.Split(stdout, "\n") {
-		var msg struct {
-			MessageType string `json:"message_type"`
+// checkCounterLine matches the counter restic check prints while it works,
+// "[0:01] 34.69%  17 / 49 packs", or "[0:07]          12 packs" when it does
+// not know the total.
+var checkCounterLine = regexp.MustCompile(`^\[[0-9:]+\]\s+(?:[0-9.]+%\s+)?([0-9]+)(?: / ([0-9]+))? (.+)$`)
+
+// checkPhase returns the phase a line of restic check's stdout starts, or ""
+// for any other line.
+func checkPhase(line string) string {
+	switch {
+	case line == "load indexes":
+		return CheckPhaseIndex
+	case line == "check all packs":
+		return CheckPhasePacks
+	case line == "check snapshots, trees and blobs":
+		return CheckPhaseStructure
+	case strings.HasPrefix(line, "read "):
+		// "read all data", "read 5.0% of data packs", "read group #1 of ..."
+		return CheckPhaseData
+	}
+	return ""
+}
+
+// readCheckProgress reads restic check's stdout and calls onProgress, if not
+// nil, at each phase and counter line. Other lines are ignored.
+func readCheckProgress(stdout io.Reader, onProgress func(CheckProgress)) {
+	phase := ""
+	scanner := bufio.NewScanner(stdout)
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		progress := CheckProgress{MessageType: "check_status"}
+		if p := checkPhase(line); p != "" {
+			phase = p
+		} else if m := checkCounterLine.FindStringSubmatch(line); m != nil && phase != "" {
+			progress.Done, _ = strconv.ParseUint(m[1], 10, 64)
+			progress.Total, _ = strconv.ParseUint(m[2], 10, 64)
+			progress.Unit = m[3]
+		} else {
+			continue
 		}
-		if json.Unmarshal([]byte(line), &msg) == nil && msg.MessageType == "summary" {
-			_ = json.Unmarshal([]byte(line), &result)
+		progress.Phase = phase
+		if onProgress != nil {
+			onProgress(progress)
 		}
 	}
-	var checkErrors, exitErrors int
+}
+
+// checkFoundErrors is the last line restic check writes when it checked the
+// repository and found errors, as opposed to failing before or during the
+// check (a wrong password, a lock held by another operation).
+const checkFoundErrors = "Fatal: repository contains errors"
+
+// parseCheckErrors reads restic check's stderr; failed reports whether restic
+// exited with an error.
+func parseCheckErrors(stderr string, failed bool) CheckResult {
+	var result CheckResult
+	stderr = strings.TrimSpace(strings.ReplaceAll(stderr, "\r\n", "\n"))
 	for _, line := range strings.Split(stderr, "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" {
 			continue
 		}
-		var msg struct {
-			MessageType string `json:"message_type"`
-			Message     string `json:"message"`
-		}
-		if json.Unmarshal([]byte(line), &msg) != nil {
-			result.Messages = append(result.Messages, line)
-			continue
-		}
-		switch msg.MessageType {
-		case "error":
-			checkErrors++
-		case "exit_error":
-			exitErrors++
-		}
-		if text := strings.TrimSpace(msg.Message); text != "" {
-			result.Messages = append(result.Messages, text)
+		result.Messages = append(result.Messages, line)
+		if ids, ok := strings.CutPrefix(line, "restic repair packs "); ok {
+			result.BrokenPacks = append(result.BrokenPacks, strings.Fields(ids)...)
 		}
 	}
-	// restic's summary reports one error for any fatal error, including the
-	// ones that stop it before checking anything: a wrong password, a missing
-	// repository, a lock held by another operation. Only a check that found
-	// problems reports them as "error" lines first: without any, the
-	// repository was not checked, and nothing is known to be wrong with it.
-	if exitErrors > 0 && checkErrors == 0 {
-		result.NumErrors = 0
+	if !failed || len(result.Messages) == 0 {
+		return result
 	}
+	result.Damaged = result.Messages[len(result.Messages)-1] == checkFoundErrors
+	// restic ends with the fatal error, which can span several lines (a held
+	// lock), after a blank line when it follows other messages.
+	paragraphs := strings.Split(stderr, "\n\n")
+	result.Fatal = strings.TrimSpace(paragraphs[len(paragraphs)-1])
 	return result
 }
 

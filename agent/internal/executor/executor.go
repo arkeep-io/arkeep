@@ -1136,8 +1136,16 @@ func (e *Executor) executeCheck(ctx context.Context, job JobAssignment, sink Log
 		Env:      payload.Destination.Env,
 	}
 
+	// Progress goes to the log stream as JSON: the server relays it to the
+	// GUI without storing it, like a backup's restic events.
+	onProgress := func(p restic.CheckProgress) {
+		if data, err := json.Marshal(p); err == nil {
+			sink.SendLog(job.JobID, "info", string(data))
+		}
+	}
+
 	startedAt := time.Now().UTC()
-	result, err := e.wrapper.Check(ctx, d, restic.CheckOptions{Mode: payload.Mode, SubsetPercent: payload.SubsetPercent})
+	result, err := e.wrapper.Check(ctx, d, restic.CheckOptions{Mode: payload.Mode, SubsetPercent: payload.SubsetPercent}, onProgress)
 
 	if ctx.Err() != nil {
 		reporter.ReportDestinationResult(job.JobID, destID, "failed", "", startedAt, nil, 0, "integrity check cancelled: "+cancelReason(ctx))
@@ -1153,13 +1161,13 @@ func (e *Executor) executeCheck(ctx context.Context, job JobAssignment, sink Log
 				log("error", m)
 			}
 			switch {
-			case result.NumErrors > 0:
-				errMsg = fmt.Sprintf("repository contains errors: %d error(s), %d damaged pack file(s); see the job log for the repair commands restic suggests",
-					result.NumErrors, len(result.BrokenPacks))
-			case len(result.Messages) > 0:
-				// The last message is restic's fatal error, e.g. a wrong
-				// password or an unreachable repository.
-				errMsg = result.Messages[len(result.Messages)-1]
+			case result.Damaged:
+				errMsg = fmt.Sprintf("repository contains errors: %d damaged pack file(s); see the job log for the repair commands restic suggests",
+					len(result.BrokenPacks))
+			case result.Fatal != "":
+				// restic's fatal error, e.g. a wrong password or an
+				// unreachable repository.
+				errMsg = result.Fatal
 			}
 		}
 		reporter.ReportDestinationResult(job.JobID, destID, "failed", "", startedAt, nil, 0, errMsg)

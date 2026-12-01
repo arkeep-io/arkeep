@@ -660,6 +660,17 @@ export interface ResticProgressEvent {
   data_added?: number
 }
 
+// CheckProgressEvent is sent by the agent during an integrity check (#550) and
+// arrives like a ResticProgressEvent. restic check reports no progress in JSON,
+// so the agent builds it from restic's text output.
+export interface CheckProgressEvent {
+  message_type: 'check_status'
+  phase: 'index' | 'packs' | 'structure' | 'data'
+  done: number
+  total: number // 0 when restic does not know it
+  unit: string // what restic counts: "snapshots" or "packs"
+}
+
 // ─── WebSocket message payloads ───────────────────────────────────────────────
 // These types describe the `payload` field of WSMessage for each topic type.
 // They are used in conjunction with services/websocket.ts.

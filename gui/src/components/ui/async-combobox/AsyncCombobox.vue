@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, computed, watch, onUnmounted } from 'vue'
 import { useDebounceFn } from '@vueuse/core'
+import { useI18n } from 'vue-i18n'
 import { ChevronDown, Check, Search } from '@lucide/vue'
 import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -23,10 +24,11 @@ const props = withDefaults(defineProps<{
   allowClear?: boolean
   class?: string
 }>(), {
-  placeholder: 'Select...',
   disabled: false,
   allowClear: false,
 })
+
+const { t } = useI18n()
 
 const emit = defineEmits<{
   (e: 'update:modelValue', value: string): void
@@ -153,7 +155,7 @@ const triggerLabel = computed(() => props.modelValue ? (displayLabel.value || pr
       @click="toggle"
     >
       <span :class="triggerLabel ? 'text-foreground' : 'text-muted-foreground'">
-        {{ triggerLabel || placeholder }}
+        {{ triggerLabel || placeholder || t('common.selectEllipsis') }}
       </span>
       <ChevronDown class="size-4 shrink-0 opacity-50" />
     </button>
@@ -179,7 +181,7 @@ const triggerLabel = computed(() => props.modelValue ? (displayLabel.value || pr
             ref="inputRef"
             v-model="search"
             class="pl-8 h-8 text-sm"
-            placeholder="Search..."
+            :placeholder="t('common.searchEllipsis')"
             @keydown.escape="closeDropdown"
           />
         </div>
@@ -195,7 +197,7 @@ const triggerLabel = computed(() => props.modelValue ? (displayLabel.value || pr
           @click="clearSelection(); closeDropdown()"
         >
           <span class="size-4 shrink-0" />
-          — None —
+          {{ t('common.noneOption') }}
         </button>
 
         <!-- Loading skeletons (first load) -->
@@ -207,7 +209,7 @@ const triggerLabel = computed(() => props.modelValue ? (displayLabel.value || pr
 
         <!-- Empty state -->
         <template v-else-if="!loading && visibleItems.length === 0">
-          <p class="px-3 py-4 text-sm text-center text-muted-foreground">No results found.</p>
+          <p class="px-3 py-4 text-sm text-center text-muted-foreground">{{ t('common.noResults') }}</p>
         </template>
 
         <!-- Items -->

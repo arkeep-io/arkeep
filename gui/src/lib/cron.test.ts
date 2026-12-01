@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { setLocale } from '@/i18n'
 import { describeCron, scheduleLabel } from './cron'
 
 describe('describeCron', () => {
@@ -41,5 +42,12 @@ describe('scheduleLabel', () => {
     expect(scheduleLabel('0 2 * * *')).toBe('At 02:00')
     expect(scheduleLabel('0 2 L * *')).toBe('0 2 L * *')
     expect(scheduleLabel('')).toBe('')
+  })
+})
+
+describe('describeCron in Simplified Chinese', () => {
+  it('describes the schedule in the UI language', () => {
+    setLocale('zh-CN')
+    expect(describeCron('0 2 * * 0')).toBe('在02:00, 仅星期日')
   })
 })
