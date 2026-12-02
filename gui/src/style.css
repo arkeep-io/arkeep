@@ -336,7 +336,9 @@
       cursor: pointer;
   }
 
-  [data-slot="dropdown-menu-item"] {
+  [data-slot="dropdown-menu-item"],
+  [data-slot="dropdown-menu-sub-trigger"],
+  [data-slot="dropdown-menu-radio-item"] {
     cursor: pointer !important;
   }
 
