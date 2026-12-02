@@ -11,10 +11,14 @@ FROM alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0
 
 # sqlite provides sqlite3 for the documented online backup of the database
 # (docker exec arkeep-server sqlite3 … ".backup …", scripts/backup-arkeep-db.sh).
-RUN apk upgrade --no-cache && \
-    apk add --no-cache ca-certificates tzdata sqlite && \
-    addgroup -S arkeep && \
-    adduser  -S -G arkeep arkeep
+# arkeep is created with a fixed UID/GID (100:101, the IDs of the images released
+# before v0.13.1) and before apk runs: existing volumes are owned by these IDs,
+# and a package upgrade that adds a system user (busybox's klogd in v0.13.1)
+# would otherwise shift them and lock the server out of its data directory.
+RUN addgroup -S -g 101 arkeep && \
+    adduser  -S -u 100 -G arkeep arkeep && \
+    apk upgrade --no-cache && \
+    apk add --no-cache ca-certificates tzdata sqlite
 
 # GoReleaser (dockers_v2) places each platform's compiled binary under
 # $TARGETPLATFORM/ in the build context (e.g. linux/amd64/arkeep-server).
