@@ -141,6 +141,125 @@ describe('DestinationSheet', () => {
     })
   })
 
+  describe('S3 provider presets', () => {
+    // selectAt emits a choice from the index-th Select of the sheet: 0 is the
+    // type, 1 the S3 provider, 2 the region of a provider with a fixed list.
+    async function selectAt(wrapper: Wrapper, index: number, value: string) {
+      wrapper.findAllComponents({ name: 'Select' })[index]!.vm.$emit('update:modelValue', value)
+      await wrapper.vm.$nextTick()
+    }
+
+    // newS3 opens a new S3 destination with the given provider and the
+    // fields every provider needs.
+    async function newS3(provider: string) {
+      const wrapper = await openSheet()
+      await selectType(wrapper, 's3')
+      await selectAt(wrapper, 1, provider)
+      await wrapper.find('#dest-name').setValue('Offsite')
+      await wrapper.find('#s3-access-key').setValue('key-id')
+      await wrapper.find('#s3-secret-key').setValue('secret')
+      await pickMaintenanceAgent(wrapper)
+      return wrapper
+    }
+
+    it('takes the region from a Backblaze B2 endpoint and saves the preset', async () => {
+      const wrapper = await newS3('backblaze-b2')
+      await wrapper.find('#s3-bucket').setValue('Team-Backups')
+      await wrapper.find('#s3-endpoint').setValue('s3.us-west-004.backblazeb2.com')
+      expect((wrapper.find('#s3-region').element as HTMLInputElement).value).toBe('us-west-004')
+      expect(wrapper.find('[data-testid="s3-provider-facts"]').text()).toContain('lifecycle rule')
+      await submitForm(wrapper)
+
+      expect(JSON.parse(String(savedBody()?.config))).toEqual({
+        bucket: 'Team-Backups', endpoint: 's3.us-west-004.backblazeb2.com', region: 'us-west-004', prefix: '',
+        provider: 'backblaze-b2', bucket_lookup: 'auto', storage_class: '', list_objects_v1: 'false', ca_cert: '',
+      })
+    })
+
+    it('refuses an endpoint, region and bucket the provider does not accept', async () => {
+      const wrapper = await newS3('backblaze-b2')
+      await wrapper.find('#s3-bucket').setValue('b2-x')
+      await wrapper.find('#s3-endpoint').setValue('s3.us-west-004.backblazeb2.com')
+      await wrapper.find('#s3-region').setValue('eu-central-003')
+      await submitForm(wrapper)
+      expect(wrapper.text()).toContain('Use 6 to 63 letters, digits and hyphens, not starting with "b2-".')
+      expect(wrapper.text()).toContain('The endpoint is in region us-west-004')
+
+      await wrapper.find('#s3-endpoint').setValue('s3.example.com')
+      await submitForm(wrapper)
+      expect(wrapper.text()).toContain('This is not a Backblaze B2 endpoint (s3.<region>.backblazeb2.com)')
+      expect(savedBody()).toBeUndefined()
+    })
+
+    it('builds the endpoint from a region picked from a fixed list', async () => {
+      const wrapper = await newS3('hetzner')
+      await selectAt(wrapper, 2, 'nbg1')
+      expect((wrapper.find('#s3-endpoint').element as HTMLInputElement).value).toBe('nbg1.your-objectstorage.com')
+      await wrapper.find('#s3-bucket').setValue('backups')
+      await submitForm(wrapper)
+
+      expect(JSON.parse(String(savedBody()?.config))).toMatchObject({
+        provider: 'hetzner', endpoint: 'nbg1.your-objectstorage.com', region: 'nbg1', bucket_lookup: 'dns',
+      })
+    })
+
+    it('fills a fixed endpoint and region and shows what the provider lacks', async () => {
+      const wrapper = await newS3('cloudflare-r2')
+      expect(wrapper.find('[data-testid="s3-provider-facts"]').text()).toContain('R2 has no S3 Object Lock and no versioning')
+
+      await selectAt(wrapper, 1, 'storj')
+      expect((wrapper.find('#s3-endpoint').element as HTMLInputElement).value).toBe('gateway.storjshare.io')
+      expect(wrapper.find('[data-testid="s3-provider-facts"]').text()).toContain('Minimum storage duration: 30 days')
+    })
+
+    it('checks and sends the advanced options', async () => {
+      const wrapper = await newS3('minio')
+      await wrapper.find('#s3-bucket').setValue('backups')
+      await wrapper.find('#s3-endpoint').setValue('https://nas.example.com:9000')
+      await wrapper.find('[data-testid="s3-advanced-toggle"]').trigger('click')
+      await wrapper.find('#s3-storage-class').setValue('GLACIER')
+      await wrapper.find('#s3-ca-cert').setValue('not a certificate')
+      await submitForm(wrapper)
+      expect(wrapper.text()).toContain('restic cannot read archive classes back')
+      expect(wrapper.text()).toContain('Paste one or more PEM certificates')
+      expect(savedBody()).toBeUndefined()
+
+      const ca = '-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----'
+      await wrapper.find('#s3-storage-class').setValue('STANDARD_IA')
+      await wrapper.find('#s3-ca-cert').setValue(ca)
+      // The first switch of the sheet, ahead of the append-only toggle.
+      wrapper.findAllComponents({ name: 'Switch' })[0]!.vm.$emit('update:modelValue', true)
+      await submitForm(wrapper)
+
+      expect(JSON.parse(String(savedBody()?.config))).toMatchObject({
+        provider: 'minio', region: 'us-east-1', bucket_lookup: 'path', storage_class: 'STANDARD_IA', list_objects_v1: 'true', ca_cert: ca,
+      })
+    })
+
+    it('loads a stored preset and opens the advanced options it uses', async () => {
+      const wrapper = await openSheet({
+        ...s3Destination,
+        config: JSON.stringify({
+          bucket: 'backups', endpoint: 's3.eu-west-3.amazonaws.com', region: 'eu-west-3', prefix: '',
+          provider: 'aws', bucket_lookup: 'auto', storage_class: 'STANDARD_IA', list_objects_v1: 'false', ca_cert: '',
+        }),
+      } as unknown as Destination)
+      expect((wrapper.find('#s3-storage-class').element as HTMLInputElement).value).toBe('STANDARD_IA')
+      await submitForm(wrapper)
+
+      expect(JSON.parse(String(savedBody()?.config))).toMatchObject({ provider: 'aws', storage_class: 'STANDARD_IA' })
+    })
+
+    it('treats a destination saved before presets as Other S3-compatible', async () => {
+      const wrapper = await openSheet(s3Destination)
+      expect(wrapper.find('[data-testid="s3-provider-facts"]').exists()).toBe(false)
+      expect(wrapper.find('#s3-storage-class').exists()).toBe(false)
+      await submitForm(wrapper)
+
+      expect(JSON.parse(String(savedBody()?.config))).toMatchObject({ endpoint: 's3.example.com', provider: 'other', bucket_lookup: 'auto' })
+    })
+  })
+
   it('creates a local destination with valid values', async () => {
     const wrapper = await openSheet()
     await wrapper.find('#dest-name').setValue('NAS')
