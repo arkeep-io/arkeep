@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"testing"
 
@@ -174,6 +175,20 @@ func TestAuthHandler_Refresh(t *testing.T) {
 		e := newTestEnv(t)
 		resp := e.post(t, "/api/v1/auth/refresh", "", nil)
 		assertStatus(t, resp, http.StatusUnauthorized)
+		// The GUI does not retry a refresh without a cookie: it tells this
+		// apart from a token that was rotated by its code.
+		var body struct {
+			Error struct {
+				Code string `json:"code"`
+			} `json:"error"`
+		}
+		if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+			t.Fatalf("decode body: %v", err)
+		}
+		_ = resp.Body.Close()
+		if body.Error.Code != "no_refresh_token" {
+			t.Errorf("error code = %q, want no_refresh_token", body.Error.Code)
+		}
 	})
 
 	t.Run("returns 401 with an invalid refresh token value", func(t *testing.T) {

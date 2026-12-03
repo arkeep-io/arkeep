@@ -24,6 +24,11 @@ const (
 	// refresh token. It is never exposed in API response bodies.
 	refreshTokenCookie = "arkeep_refresh_token"
 
+	// codeNoRefreshToken is the error code of a refresh sent without the
+	// refresh token cookie. The browser has no session to renew, so the GUI
+	// does not try again, unlike a token another tab may just have rotated.
+	codeNoRefreshToken = "no_refresh_token"
+
 	// oidcStateCookie, oidcVerifierCookie, oidcProviderCookie hold the OIDC
 	// session data between the authorization redirect and the callback.
 	// All are short-lived (10 minutes) and httpOnly.
@@ -223,7 +228,7 @@ func (h *AuthHandler) Logout(w http.ResponseWriter, r *http.Request) {
 func (h *AuthHandler) Refresh(w http.ResponseWriter, r *http.Request) {
 	cookie, err := r.Cookie(refreshTokenCookie)
 	if err != nil {
-		ErrUnauthorized(w)
+		errJSON(w, http.StatusUnauthorized, "authentication required", codeNoRefreshToken)
 		return
 	}
 
