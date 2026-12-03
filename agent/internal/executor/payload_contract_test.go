@@ -81,3 +81,22 @@ func TestRetentionPayloadContract(t *testing.T) {
 		t.Errorf("repository pass = %+v, want a valid one with filters", p.Repository)
 	}
 }
+
+// TestCheckPayloadContract decodes the golden check payload the server test
+// pins (shared/testdata/contract/check.json), refusing fields the agent
+// would ignore.
+func TestCheckPayloadContract(t *testing.T) {
+	raw, err := os.ReadFile("../../../shared/testdata/contract/check.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	var p checkPayload
+	if err := dec.Decode(&p); err != nil {
+		t.Fatalf("agent cannot decode the server check payload: %v", err)
+	}
+	if p.Mode != "rolling" || p.RollingPart != 3 || p.RollingParts != 30 || p.RepoPassword == "" || p.Destination.RepoURL == "" {
+		t.Errorf("check payload not decoded: %+v", p)
+	}
+}

@@ -136,6 +136,32 @@ func TestDestinationHandler_Create(t *testing.T) {
 		}
 	})
 
+	t.Run("rolling integrity check", func(t *testing.T) {
+		e := newTestEnv(t)
+		resp := e.post(t, "/api/v1/destinations", e.adminToken(t), map[string]any{
+			"name": "local", "type": "local", "config": `{"path":"/backups"}`, "check_mode": "rolling",
+		})
+		assertStatus(t, resp, http.StatusCreated)
+		var data struct {
+			CheckMode          string `json:"check_mode"`
+			CheckRollingParts  int    `json:"check_rolling_parts"`
+			CheckRollingNext   int    `json:"check_rolling_next"`
+			LastFullCoverageAt string `json:"last_full_coverage_at"`
+		}
+		decodeData(t, resp, &data)
+		if data.CheckMode != "rolling" || data.CheckRollingParts != 30 || data.CheckRollingNext != 1 || data.LastFullCoverageAt != "" {
+			t.Errorf("check = %+v, want rolling, part 1 of 30, never fully read", data)
+		}
+
+		for _, parts := range []int{-1, 1, 257} {
+			resp := e.post(t, "/api/v1/destinations", e.adminToken(t), map[string]any{
+				"name": "local", "type": "local", "config": `{"path":"/backups"}`,
+				"check_mode": "rolling", "check_rolling_parts": parts,
+			})
+			assertStatus(t, resp, http.StatusBadRequest)
+		}
+	})
+
 	t.Run("returns 400 for invalid retention keep values", func(t *testing.T) {
 		e := newTestEnv(t)
 		for _, retention := range []map[string]any{
@@ -517,6 +543,40 @@ func TestDestinationHandler_Update(t *testing.T) {
 			resp = e.patch(t, "/api/v1/destinations/"+dest.ID.String(), e.adminToken(t), map[string]any{"retention_daily": value})
 			assertStatus(t, resp, http.StatusBadRequest)
 		}
+	})
+
+	t.Run("a new rolling partition starts a new cycle", func(t *testing.T) {
+		e := newTestEnv(t)
+		dest := createDBDestination(t, e.deps, "rolling", "s3")
+		if err := e.deps.gdb.Model(&db.Destination{}).Where("id = ?", dest.ID).Updates(map[string]any{
+			"check_mode": "rolling", "check_rolling_parts": 10, "check_rolling_next": 6,
+		}).Error; err != nil {
+			t.Fatalf("seed check: %v", err)
+		}
+		next := func() int {
+			t.Helper()
+			var d db.Destination
+			if err := e.deps.gdb.First(&d, "id = ?", dest.ID).Error; err != nil {
+				t.Fatalf("load destination: %v", err)
+			}
+			return d.CheckRollingNext
+		}
+
+		// Unrelated changes keep the cycle where it is.
+		resp := e.patch(t, "/api/v1/destinations/"+dest.ID.String(), e.adminToken(t), map[string]any{"check_schedule": "0 4 * * *", "check_rolling_parts": 10})
+		assertStatus(t, resp, http.StatusOK)
+		if got := next(); got != 6 {
+			t.Errorf("next part after an unrelated change = %d, want 6", got)
+		}
+
+		resp = e.patch(t, "/api/v1/destinations/"+dest.ID.String(), e.adminToken(t), map[string]any{"check_rolling_parts": 20})
+		assertStatus(t, resp, http.StatusOK)
+		if got := next(); got != 1 {
+			t.Errorf("next part after changing the parts = %d, want 1", got)
+		}
+
+		resp = e.patch(t, "/api/v1/destinations/"+dest.ID.String(), e.adminToken(t), map[string]any{"check_rolling_parts": 300})
+		assertStatus(t, resp, http.StatusBadRequest)
 	})
 
 	t.Run("returns 404 for non-existent destination", func(t *testing.T) {

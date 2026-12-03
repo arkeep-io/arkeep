@@ -23,6 +23,18 @@
 //
 // The outcome is recorded on the destination (LastCheck*) by the gRPC
 // server when the agent reports the job's terminal status.
+//
+// Mode "rolling" spreads a full read of the pack data over several runs:
+// each run reads part n of m (restic check --read-data-subset=n/m) and a
+// successful run moves the destination on to part n+1, so every pack is read
+// once every m runs. The part a check reads is fixed when its Job is created
+// and stored in the Job's Params, so the outcome is applied to the part that
+// was actually read even if the settings change meanwhile. A failed or
+// cancelled run does not advance: the next run reads the same part again, so
+// a cycle only completes once every part has been read without error.
+// restic assigns packs to parts by their ID, so packs written after their
+// part was read (new backups, and packs a prune rewrote) are read in the next
+// cycle.
 package checkscheduler
 
 import (
@@ -51,7 +63,50 @@ const (
 	ModeStructure = "structure" // repository structure and metadata only
 	ModeSubset    = "subset"    // plus CheckSubsetPercent of the pack data
 	ModeFull      = "full"      // plus all pack data
+	ModeRolling   = "rolling"   // plus part CheckRollingNext of CheckRollingParts of the pack data
 )
+
+// Bounds of CheckRollingParts. restic accepts at most 256 parts.
+const (
+	MinRollingParts = 2
+	MaxRollingParts = 256
+)
+
+// Params are the check settings a check Job runs with, stored as JSON in
+// db.Job.Params when the Job is created. Part and Parts are set for mode
+// "rolling" only.
+type Params struct {
+	Mode          string `json:"mode"`
+	SubsetPercent int    `json:"subset_percent,omitempty"`
+	Part          int    `json:"part,omitempty"`
+	Parts         int    `json:"parts,omitempty"`
+}
+
+// ParamsFor returns the settings a check of dest started now runs with.
+func ParamsFor(dest *db.Destination) Params {
+	p := Params{Mode: dest.CheckMode}
+	switch dest.CheckMode {
+	case ModeSubset:
+		p.SubsetPercent = dest.CheckSubsetPercent
+	case ModeRolling:
+		p.Part, p.Parts = dest.CheckRollingNext, dest.CheckRollingParts
+		// A part out of range (not reachable through the API) starts the
+		// cycle over instead of failing every run.
+		if p.Part < 1 || p.Part > p.Parts {
+			p.Part = 1
+		}
+	}
+	return p
+}
+
+// ParseParams decodes the Params of a check Job. ok is false for a Job
+// without them, such as one created by an older server.
+func ParseParams(raw string) (p Params, ok bool) {
+	if raw == "" || json.Unmarshal([]byte(raw), &p) != nil || p.Mode == "" {
+		return Params{}, false
+	}
+	return p, true
+}
 
 // destinationPayload mirrors the struct of the same name in
 // server/internal/scheduler and agent/internal/executor — the resolved
@@ -73,6 +128,10 @@ type checkPayload struct {
 	RepoPassword  string             `json:"repo_password"`
 	Mode          string             `json:"mode"`
 	SubsetPercent int                `json:"subset_percent"`
+	// RollingPart of RollingParts is the part of the pack data a "rolling"
+	// check reads. An agent older than mode "rolling" rejects the mode.
+	RollingPart  int `json:"rolling_part,omitempty"`
+	RollingParts int `json:"rolling_parts,omitempty"`
 }
 
 // CheckScheduler wraps gocron and coordinates check job creation and
@@ -302,10 +361,15 @@ func (s *CheckScheduler) runJob(ctx context.Context, dest *db.Destination) (*db.
 		return nil, fmt.Errorf("a check of destination %s is %w", dest.ID, errAlreadyActive)
 	}
 
+	params, err := json.Marshal(ParamsFor(dest))
+	if err != nil {
+		return nil, fmt.Errorf("failed to encode check settings: %w", err)
+	}
 	job := &db.Job{
 		AgentID: agentID,
 		Type:    "check",
 		Status:  "pending",
+		Params:  string(params),
 	}
 	if err := s.jobs.Create(ctx, job); err != nil {
 		return nil, fmt.Errorf("failed to create check job record for destination %s: %w", dest.ID, err)
@@ -410,6 +474,13 @@ func (s *CheckScheduler) dispatch(job *db.Job, dest *db.Destination, password st
 	// backup credentials without delete rights cannot do, and a long check
 	// would then fail once the lock goes stale.
 	maintDest := destutil.ForRole(dest, destutil.RoleMaintenance)
+	// A check runs with the settings of its creation (it may have waited in
+	// the queue meanwhile). One queued by an older server has none recorded
+	// and runs with the current ones, without moving a rolling cycle on.
+	params, ok := ParseParams(job.Params)
+	if !ok {
+		params = ParamsFor(dest)
+	}
 	payload := checkPayload{
 		Destination: destinationPayload{
 			DestinationID: dest.ID.String(),
@@ -420,8 +491,13 @@ func (s *CheckScheduler) dispatch(job *db.Job, dest *db.Destination, password st
 			Env:           destutil.BuildEnv(maintDest),
 		},
 		RepoPassword:  password,
-		Mode:          dest.CheckMode,
+		Mode:          params.Mode,
 		SubsetPercent: dest.CheckSubsetPercent,
+		RollingPart:   params.Part,
+		RollingParts:  params.Parts,
+	}
+	if params.Mode == ModeSubset && params.SubsetPercent > 0 {
+		payload.SubsetPercent = params.SubsetPercent
 	}
 
 	payloadBytes, err := json.Marshal(payload)
@@ -443,7 +519,8 @@ func (s *CheckScheduler) dispatch(job *db.Job, dest *db.Destination, password st
 		zap.String("job_id", job.ID.String()),
 		zap.String("destination_id", dest.ID.String()),
 		zap.String("agent_id", job.AgentID.String()),
-		zap.String("mode", dest.CheckMode),
+		zap.String("mode", params.Mode),
+		zap.Int("rolling_part", params.Part),
 	)
 	return nil
 }

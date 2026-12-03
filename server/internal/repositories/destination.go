@@ -303,6 +303,39 @@ func (r *gormDestinationRepository) UpdateLastCheck(ctx context.Context, destina
 	return nil
 }
 
+// RecordCheckCoverage records the pack data a successful integrity check
+// read (see the interface). The rolling advance is a single conditional
+// UPDATE, so it never races a settings change or a second outcome report.
+// Raw SQL, since last_full_coverage_at is read-only for GORM.
+func (r *gormDestinationRepository) RecordCheckCoverage(ctx context.Context, destinationID uuid.UUID, part, parts int, at time.Time) error {
+	var err error
+	switch {
+	case parts == 0:
+		err = r.db.WithContext(ctx).Exec(
+			`UPDATE destinations SET last_full_coverage_at = ? WHERE id = ?`, at, destinationID,
+		).Error
+	case part < 1 || part > parts:
+		return fmt.Errorf("destinations: record check coverage: part %d of %d out of range", part, parts)
+	case part == parts:
+		// The last part completes the cycle.
+		err = r.db.WithContext(ctx).Exec(
+			`UPDATE destinations SET check_rolling_next = 1, last_full_coverage_at = ?
+			 WHERE id = ? AND check_mode = 'rolling' AND check_rolling_parts = ? AND check_rolling_next = ?`,
+			at, destinationID, parts, part,
+		).Error
+	default:
+		err = r.db.WithContext(ctx).Exec(
+			`UPDATE destinations SET check_rolling_next = ?
+			 WHERE id = ? AND check_mode = 'rolling' AND check_rolling_parts = ? AND check_rolling_next = ?`,
+			part+1, destinationID, parts, part,
+		).Error
+	}
+	if err != nil {
+		return fmt.Errorf("destinations: record check coverage: %w", err)
+	}
+	return nil
+}
+
 // lockHolderActive matches a destination_locks row whose job can still release
 // it: pending, waiting or running. The hold of a job that finished, was
 // cancelled or was interrupted without its release reaching the lock is stale

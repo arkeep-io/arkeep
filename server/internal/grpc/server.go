@@ -34,6 +34,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/arkeep-io/arkeep/server/internal/agentmanager"
+	"github.com/arkeep-io/arkeep/server/internal/checkscheduler"
 	"github.com/arkeep-io/arkeep/server/internal/db"
 	"github.com/arkeep-io/arkeep/server/internal/healthcheck"
 	"github.com/arkeep-io/arkeep/server/internal/metrics"
@@ -832,6 +833,31 @@ func (s *Server) recordCheckOutcome(ctx context.Context, jobID uuid.UUID, dbStat
 				zap.Error(err),
 			)
 		}
+		s.recordCheckCoverage(ctx, d.DestinationID, job.Params, dbStatus, at)
+	}
+}
+
+// recordCheckCoverage records the pack data a successful check read: all of
+// it (mode "full"), or one part of a rolling cycle, which moves the cycle on.
+// A failed check moves nothing, so the next run reads the same part again.
+func (s *Server) recordCheckCoverage(ctx context.Context, destinationID uuid.UUID, rawParams, dbStatus string, at time.Time) {
+	params, ok := checkscheduler.ParseParams(rawParams)
+	if dbStatus != "succeeded" || !ok {
+		return
+	}
+	var part, parts int
+	switch params.Mode {
+	case checkscheduler.ModeFull:
+	case checkscheduler.ModeRolling:
+		part, parts = params.Part, params.Parts
+	default:
+		return
+	}
+	if err := s.destRepo.RecordCheckCoverage(ctx, destinationID, part, parts, at); err != nil {
+		s.logger.Warn("recordCheckOutcome: failed to record data coverage",
+			zap.String("destination_id", destinationID.String()),
+			zap.Error(err),
+		)
 	}
 }
 

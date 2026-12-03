@@ -90,6 +90,75 @@ func TestUpdateLastCheck(t *testing.T) {
 	}
 }
 
+func TestRecordCheckCoverage(t *testing.T) {
+	gdb := newTestDB(t)
+	destRepo := NewDestinationRepository(gdb)
+	ctx := context.Background()
+
+	dest := &db.Destination{Name: "d", Type: "local", Config: "{}", Enabled: true,
+		CheckMode: "rolling", CheckRollingParts: 3, CheckRollingNext: 1}
+	if err := destRepo.Create(ctx, dest); err != nil {
+		t.Fatalf("create destination: %v", err)
+	}
+	load := func() *db.Destination {
+		t.Helper()
+		got, err := destRepo.GetByID(ctx, dest.ID)
+		if err != nil {
+			t.Fatalf("GetByID: %v", err)
+		}
+		return got
+	}
+	record := func(part, parts int, at time.Time) {
+		t.Helper()
+		if err := destRepo.RecordCheckCoverage(ctx, dest.ID, part, parts, at); err != nil {
+			t.Fatalf("RecordCheckCoverage(%d, %d): %v", part, parts, err)
+		}
+	}
+	at := time.Now().UTC().Truncate(time.Second)
+
+	record(1, 3, at)
+	record(2, 3, at)
+	if got := load(); got.CheckRollingNext != 3 || got.LastFullCoverageAt != nil {
+		t.Fatalf("after parts 1 and 2: next %d, coverage %v; want 3, nil", got.CheckRollingNext, got.LastFullCoverageAt)
+	}
+
+	// A report for a part the destination is not waiting for, or for another
+	// number of parts, changes nothing.
+	record(1, 3, at)
+	record(3, 4, at)
+	if got := load(); got.CheckRollingNext != 3 || got.LastFullCoverageAt != nil {
+		t.Fatalf("after stale reports: next %d, coverage %v; want 3, nil", got.CheckRollingNext, got.LastFullCoverageAt)
+	}
+
+	// The last part completes the cycle and wraps around.
+	record(3, 3, at)
+	got := load()
+	if got.CheckRollingNext != 1 || got.LastFullCoverageAt == nil || !got.LastFullCoverageAt.Equal(at) {
+		t.Fatalf("after part 3: next %d, coverage %v; want 1, %v", got.CheckRollingNext, got.LastFullCoverageAt, at)
+	}
+
+	// A full read sets the coverage whatever the mode, and leaves the part.
+	later := at.Add(time.Hour)
+	record(0, 0, later)
+	got = load()
+	if got.CheckRollingNext != 1 || got.LastFullCoverageAt == nil || !got.LastFullCoverageAt.Equal(later) {
+		t.Fatalf("after a full read: next %d, coverage %v; want 1, %v", got.CheckRollingNext, got.LastFullCoverageAt, later)
+	}
+
+	// Save on a stale copy never moves the coverage back.
+	got.LastFullCoverageAt = nil
+	if err := destRepo.Update(ctx, got); err != nil {
+		t.Fatalf("Update: %v", err)
+	}
+	if got := load(); got.LastFullCoverageAt == nil {
+		t.Error("Update cleared LastFullCoverageAt")
+	}
+
+	if err := destRepo.RecordCheckCoverage(ctx, dest.ID, 4, 3, at); err == nil {
+		t.Error("RecordCheckCoverage accepted part 4 of 3")
+	}
+}
+
 func TestDashboardCheckCounts(t *testing.T) {
 	gdb := newTestDB(t)
 	destRepo := NewDestinationRepository(gdb)

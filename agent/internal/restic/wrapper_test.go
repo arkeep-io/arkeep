@@ -952,6 +952,12 @@ func TestBuildCheckArgs(t *testing.T) {
 		{"subset 0", CheckOptions{Mode: CheckModeSubset, SubsetPercent: 0}, nil, true},
 		{"subset 101", CheckOptions{Mode: CheckModeSubset, SubsetPercent: 101}, nil, true},
 		{"full", CheckOptions{Mode: CheckModeFull}, []string{"check", "--read-data"}, false},
+		{"rolling first part", CheckOptions{Mode: CheckModeRolling, RollingPart: 1, RollingParts: 30}, []string{"check", "--read-data-subset=1/30"}, false},
+		{"rolling last part", CheckOptions{Mode: CheckModeRolling, RollingPart: 256, RollingParts: 256}, []string{"check", "--read-data-subset=256/256"}, false},
+		{"rolling part 0", CheckOptions{Mode: CheckModeRolling, RollingPart: 0, RollingParts: 30}, nil, true},
+		{"rolling part past the last", CheckOptions{Mode: CheckModeRolling, RollingPart: 31, RollingParts: 30}, nil, true},
+		{"rolling one part", CheckOptions{Mode: CheckModeRolling, RollingPart: 1, RollingParts: 1}, nil, true},
+		{"rolling too many parts", CheckOptions{Mode: CheckModeRolling, RollingPart: 1, RollingParts: 257}, nil, true},
 		{"unknown mode", CheckOptions{Mode: "deep"}, nil, true},
 		{"empty mode", CheckOptions{}, nil, true},
 	}

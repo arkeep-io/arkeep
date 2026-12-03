@@ -139,6 +139,10 @@ type checkPayload struct {
 	RepoPassword  string             `json:"repo_password"`
 	Mode          string             `json:"mode"`
 	SubsetPercent int                `json:"subset_percent"`
+	// RollingPart of RollingParts is the part of the pack data a "rolling"
+	// check reads.
+	RollingPart  int `json:"rolling_part,omitempty"`
+	RollingParts int `json:"rolling_parts,omitempty"`
 }
 
 // repairPayload mirrors the struct serialized by the server for a repair job
@@ -1158,6 +1162,9 @@ func (e *Executor) executeCheck(ctx context.Context, job JobAssignment, sink Log
 	if mode == restic.CheckModeSubset {
 		mode = fmt.Sprintf("%s (%d%% of the data)", mode, payload.SubsetPercent)
 	}
+	if mode == restic.CheckModeRolling {
+		mode = fmt.Sprintf("%s (part %d of %d of the data)", mode, payload.RollingPart, payload.RollingParts)
+	}
 	log("info", fmt.Sprintf("integrity check started for destination %s, mode %s", destID, mode))
 
 	repoURL := payload.Destination.RepoURL
@@ -1180,7 +1187,12 @@ func (e *Executor) executeCheck(ctx context.Context, job JobAssignment, sink Log
 	}
 
 	startedAt := time.Now().UTC()
-	result, err := e.wrapper.Check(ctx, d, restic.CheckOptions{Mode: payload.Mode, SubsetPercent: payload.SubsetPercent}, onProgress)
+	result, err := e.wrapper.Check(ctx, d, restic.CheckOptions{
+		Mode:          payload.Mode,
+		SubsetPercent: payload.SubsetPercent,
+		RollingPart:   payload.RollingPart,
+		RollingParts:  payload.RollingParts,
+	}, onProgress)
 
 	if ctx.Err() != nil {
 		reporter.ReportDestinationResult(job.JobID, destID, "failed", "", startedAt, nil, 0, "integrity check cancelled: "+cancelReason(ctx))

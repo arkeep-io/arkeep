@@ -660,12 +660,22 @@ const (
 	CheckModeStructure = "structure" // repository structure and metadata only
 	CheckModeSubset    = "subset"    // plus CheckOptions.SubsetPercent of the pack data
 	CheckModeFull      = "full"      // plus all pack data
+	CheckModeRolling   = "rolling"   // plus part RollingPart of RollingParts of the pack data
 )
+
+// maxCheckRollingParts is the most parts restic check --read-data-subset=n/t
+// splits the pack data into.
+const maxCheckRollingParts = 256
 
 // CheckOptions selects how much of the repository Check reads.
 type CheckOptions struct {
-	Mode          string // CheckModeStructure, CheckModeSubset or CheckModeFull
+	Mode          string // one of the CheckMode constants
 	SubsetPercent int    // 1-100, used by CheckModeSubset only
+	// RollingPart of RollingParts is the part a CheckModeRolling check
+	// reads. restic assigns each pack to one part by its ID, so reading
+	// parts 1 to RollingParts in turn reads every pack once.
+	RollingPart  int
+	RollingParts int
 }
 
 // CheckResult is the outcome of a restic check, read from what restic wrote
@@ -758,6 +768,14 @@ func buildCheckArgs(opts CheckOptions) ([]string, error) {
 		args = append(args, fmt.Sprintf("--read-data-subset=%d%%", opts.SubsetPercent))
 	case CheckModeFull:
 		args = append(args, "--read-data")
+	case CheckModeRolling:
+		if opts.RollingParts < 2 || opts.RollingParts > maxCheckRollingParts {
+			return nil, fmt.Errorf("restic: check rolling parts must be between 2 and %d, got %d", maxCheckRollingParts, opts.RollingParts)
+		}
+		if opts.RollingPart < 1 || opts.RollingPart > opts.RollingParts {
+			return nil, fmt.Errorf("restic: check rolling part must be between 1 and %d, got %d", opts.RollingParts, opts.RollingPart)
+		}
+		args = append(args, fmt.Sprintf("--read-data-subset=%d/%d", opts.RollingPart, opts.RollingParts))
 	default:
 		return nil, fmt.Errorf("restic: unknown check mode %q", opts.Mode)
 	}
