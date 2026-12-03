@@ -3,7 +3,7 @@ import { flushPromises } from '@vue/test-utils'
 import { mountPage, submitForm } from '@/test/mount'
 import { api } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
-import type { User } from '@/types'
+import type { Policy, User } from '@/types'
 import PolicySheet from './PolicySheet.vue'
 
 vi.mock('@/services/api', async (importActual) => ({
@@ -175,6 +175,86 @@ describe('PolicySheet', () => {
       await submitForm(wrapper)
 
       expect(wrapper.text()).not.toContain('A value is required')
+    })
+  })
+
+  describe('bandwidth limits', () => {
+    // fillValid fills every required field of a new policy.
+    async function fillValid(wrapper: Awaited<ReturnType<typeof openCreate>>) {
+      await wrapper.find('#policy-name').setValue('Nightly')
+      wrapper.findComponent({ name: 'AsyncCombobox' }).vm.$emit('update:model-value', 'a1')
+      await wrapper.find('#source-path-0').setValue('/var/lib/data')
+      const dest = wrapper.findAll('div.cursor-pointer').find((d) => d.text().includes('Dest 1'))!
+      await dest.trigger('click')
+      await wrapper.find('#repo_password').setValue('long-enough')
+      await wrapper.find('#repo_password_confirm').setValue('long-enough')
+    }
+
+    // setUnit picks a unit in the select whose trigger has the given id.
+    async function setUnit(wrapper: Awaited<ReturnType<typeof openCreate>>, triggerId: string, unit: string) {
+      const select = wrapper.findAllComponents({ name: 'Select' }).find((s) => s.find(`#${triggerId}`).exists())!
+      select.vm.$emit('update:modelValue', unit)
+      await wrapper.vm.$nextTick()
+    }
+
+    it('sends no limit by default', async () => {
+      const wrapper = await openCreate()
+      await fillValid(wrapper)
+      await submitForm(wrapper)
+
+      expect(createBody()).toMatchObject({ limit_upload_kib: 0, limit_download_kib: 0 })
+    })
+
+    it('sends the limits in KiB/s', async () => {
+      const wrapper = await openCreate()
+      await fillValid(wrapper)
+      await wrapper.find('#limit-upload').setValue('512')
+      await wrapper.find('#limit-download').setValue('10')
+      await setUnit(wrapper, 'limit-download-unit', 'MiB')
+      await submitForm(wrapper)
+
+      expect(createBody()).toMatchObject({ limit_upload_kib: 512, limit_download_kib: 10240 })
+    })
+
+    it.each([
+      ['empty', '', 'KiB', 'A value is required'],
+      ['negative', '-1', 'KiB', 'Must be a whole number between 0 and 10485760'],
+      ['fractional', '1.5', 'MiB', 'Must be a whole number between 0 and 10485760'],
+      ['above 10 GiB/s in MiB/s', '10241', 'MiB', 'Must be a whole number between 0 and 10240'],
+    ])('rejects a limit that is %s', async (_, value, unit, message) => {
+      const wrapper = await openCreate()
+      await fillValid(wrapper)
+      await wrapper.find('#limit-upload').setValue(value)
+      await setUnit(wrapper, 'limit-upload-unit', unit)
+      await submitForm(wrapper)
+
+      expect(wrapper.text()).toContain(message)
+      expect(createBody()).toBeUndefined()
+    })
+
+    it('shows a stored limit in the largest whole unit', async () => {
+      const policy = {
+        id: 'p1', name: 'Laptop', agent_id: 'a1', agent_name: 'laptop', schedule: '0 2 * * *',
+        sources: '[{"type":"directory","path":"/home"}]', hook_pre_backup: '', hook_post_backup: '',
+        exclude_patterns: '[]', enabled: true, resume_interrupted: true,
+        notify_on_success: 'inherit', notify_on_failure: 'inherit', healthcheck_url: '',
+        limit_upload_kib: 1536, limit_download_kib: 10240,
+        destinations: [], last_run_at: null, next_run_at: null, created_at: '', updated_at: '',
+      } satisfies Policy
+      // The sheet reloads the full record when it opens.
+      const fallback = vi.mocked(api).getMockImplementation()!
+      vi.mocked(api).mockImplementation(async (url: string, opts?: unknown) =>
+        url === '/api/v1/policies/p1' ? { data: policy } : fallback(url, opts as never))
+      const { wrapper } = await mountPage(PolicySheet, {
+        props: { open: true, policy },
+        stubs: { AsyncCombobox: true },
+      })
+      await flushPromises()
+
+      expect((wrapper.find('#limit-upload').element as HTMLInputElement).value).toBe('1536')
+      expect(wrapper.find('#limit-upload-unit').text()).toContain('KiB/s')
+      expect((wrapper.find('#limit-download').element as HTMLInputElement).value).toBe('10')
+      expect(wrapper.find('#limit-download-unit').text()).toContain('MiB/s')
     })
   })
 })
