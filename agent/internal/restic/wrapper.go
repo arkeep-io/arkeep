@@ -359,12 +359,56 @@ func NewWrapperWithBinaries(resticBin, rcloneBin string, logger *zap.Logger) *Wr
 
 // Init initialises the restic repository at dest if it does not exist yet.
 // Idempotent: if the repository is already initialised the error is silenced.
+//
+// Inits of the same repository URL never run side by side in this process.
+// `restic init` checks for an existing config and only then writes its own key
+// and config, so two concurrent inits of one new repository both pass the
+// check, and the config written last is encrypted with a master key the other
+// key does not open: the repository is damaged for good ("config or key ... is
+// damaged: ciphertext verification failed"). This happens when several
+// policies that share a new repository start at the same time. Serialised, the
+// second init finds the config the first one wrote and is a no-op.
 func (w *Wrapper) Init(ctx context.Context, dest Destination) error {
-	err := w.run(ctx, dest, []string{"init"})
+	unlock, err := repoInitLocks.lock(ctx, dest.RepoURL)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	err = w.run(ctx, dest, []string{"init"})
 	if err != nil && strings.Contains(err.Error(), "already") {
 		return nil
 	}
 	return err
+}
+
+// repoInitLocks serialises Init per repository URL across every Wrapper of
+// the agent process.
+var repoInitLocks = keyedLocks{held: make(map[string]chan struct{})}
+
+// keyedLocks is a set of mutexes keyed by string whose lock gives up when the
+// context ends, so a cancelled job does not keep waiting behind another job's
+// init.
+type keyedLocks struct {
+	mu   sync.Mutex
+	held map[string]chan struct{}
+}
+
+// lock takes the lock for key and returns its release function, or the
+// context error if ctx ends first.
+func (k *keyedLocks) lock(ctx context.Context, key string) (func(), error) {
+	k.mu.Lock()
+	ch, ok := k.held[key]
+	if !ok {
+		ch = make(chan struct{}, 1)
+		k.held[key] = ch
+	}
+	k.mu.Unlock()
+	select {
+	case ch <- struct{}{}:
+		return func() { <-ch }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 }
 
 // buildBackupArgs constructs the restic backup argument slice for the given
