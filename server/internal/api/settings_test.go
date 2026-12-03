@@ -245,10 +245,45 @@ func TestSettingsHandler_DeleteOIDC(t *testing.T) {
 }
 
 func TestSettingsHandler_GetSMTP(t *testing.T) {
-	t.Run("returns 404 when no SMTP configured", func(t *testing.T) {
+	t.Run("returns empty settings when no SMTP configured", func(t *testing.T) {
 		e := newTestEnv(t)
 		resp := e.get(t, "/api/v1/settings/smtp", e.adminToken(t))
-		assertStatus(t, resp, http.StatusNotFound)
+		assertStatus(t, resp, http.StatusOK)
+
+		var data struct {
+			Configured *bool    `json:"configured"`
+			Host       string   `json:"host"`
+			Password   string   `json:"password"`
+			Recipients []string `json:"recipients"`
+		}
+		decodeData(t, resp, &data)
+		if data.Configured == nil || *data.Configured {
+			t.Errorf("configured = %v, want false", data.Configured)
+		}
+		if data.Host != "" || data.Password != "" {
+			t.Errorf("host = %q, password = %q, want both empty", data.Host, data.Password)
+		}
+		if data.Recipients == nil || len(data.Recipients) != 0 {
+			t.Errorf("recipients = %v, want []", data.Recipients)
+		}
+	})
+
+	t.Run("reports configured once saved", func(t *testing.T) {
+		e := newTestEnv(t)
+		resp := e.doJSON(t, "PUT", "/api/v1/settings/smtp", e.adminToken(t), map[string]any{
+			"host": "smtp.example.com", "port": 587, "from": "noreply@example.com",
+		})
+		assertStatus(t, resp, http.StatusOK)
+
+		resp = e.get(t, "/api/v1/settings/smtp", e.adminToken(t))
+		assertStatus(t, resp, http.StatusOK)
+		var data struct {
+			Configured bool `json:"configured"`
+		}
+		decodeData(t, resp, &data)
+		if !data.Configured {
+			t.Error("configured = false after saving SMTP settings")
+		}
 	})
 
 	t.Run("returns 403 for non-admin", func(t *testing.T) {
@@ -357,10 +392,42 @@ func TestSettingsHandler_UpsertSMTP(t *testing.T) {
 }
 
 func TestSettingsHandler_GetWebhook(t *testing.T) {
-	t.Run("returns 404 when no webhook configured", func(t *testing.T) {
+	t.Run("returns empty settings when no webhook configured", func(t *testing.T) {
 		e := newTestEnv(t)
 		resp := e.get(t, "/api/v1/settings/webhook", e.adminToken(t))
-		assertStatus(t, resp, http.StatusNotFound)
+		assertStatus(t, resp, http.StatusOK)
+
+		var data struct {
+			Configured *bool  `json:"configured"`
+			URL        string `json:"url"`
+			Secret     string `json:"secret"`
+			Enabled    bool   `json:"enabled"`
+		}
+		decodeData(t, resp, &data)
+		if data.Configured == nil || *data.Configured {
+			t.Errorf("configured = %v, want false", data.Configured)
+		}
+		if data.URL != "" || data.Secret != "" || data.Enabled {
+			t.Errorf("webhook = %+v, want empty and disabled", data)
+		}
+	})
+
+	t.Run("reports configured once saved", func(t *testing.T) {
+		e := newTestEnv(t)
+		resp := e.doJSON(t, "PUT", "/api/v1/settings/webhook", e.adminToken(t), map[string]any{
+			"url": "https://hooks.example.com/arkeep", "secret": "s3cret", "enabled": true,
+		})
+		assertStatus(t, resp, http.StatusOK)
+
+		resp = e.get(t, "/api/v1/settings/webhook", e.adminToken(t))
+		assertStatus(t, resp, http.StatusOK)
+		var data struct {
+			Configured bool `json:"configured"`
+		}
+		decodeData(t, resp, &data)
+		if !data.Configured {
+			t.Error("configured = false after saving the webhook")
+		}
 	})
 
 	t.Run("returns 403 for non-admin", func(t *testing.T) {

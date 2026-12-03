@@ -391,6 +391,9 @@ func (h *SettingsHandler) DeleteOIDC(w http.ResponseWriter, r *http.Request) {
 // =============================================================================
 
 type smtpResponse struct {
+	// Configured is false when no SMTP server was ever saved: the other
+	// fields are then empty and password is "" instead of "***".
+	Configured bool     `json:"configured"`
 	Host       string   `json:"host"`
 	Port       int      `json:"port"`
 	Username   string   `json:"username"`
@@ -410,8 +413,10 @@ func (h *SettingsHandler) GetSMTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Nothing configured is a valid state, answered like the other settings
+	// rather than with an error the GUI would log.
 	if len(settings) == 0 {
-		ErrNotFound(w)
+		Ok(w, smtpResponse{Recipients: []string{}})
 		return
 	}
 
@@ -427,6 +432,7 @@ func (h *SettingsHandler) GetSMTP(w http.ResponseWriter, r *http.Request) {
 	port, _ := strconv.Atoi(idx[notification.KeySMTPPort])
 
 	Ok(w, smtpResponse{
+		Configured: true,
 		Host:       idx[notification.KeySMTPHost],
 		Port:       port,
 		Username:   idx[notification.KeySMTPUsername],
@@ -514,6 +520,7 @@ func (h *SettingsHandler) UpsertSMTP(w http.ResponseWriter, r *http.Request) {
 
 	logAudit(r, h.auditRepo, h.logger, "settings.smtp.update", "settings", "", map[string]any{"host": req.Host, "port": req.Port})
 	Ok(w, smtpResponse{
+		Configured: true,
 		Host:       req.Host,
 		Port:       req.Port,
 		Username:   req.Username,
@@ -619,9 +626,12 @@ func hasControlChars(s string) bool {
 // =============================================================================
 
 type webhookResponse struct {
-	URL     string `json:"url"`
-	Secret  string `json:"secret"` // always "***" on read
-	Enabled bool   `json:"enabled"`
+	// Configured is false when no webhook was ever saved: the other fields
+	// are then empty and secret is "" instead of "***".
+	Configured bool   `json:"configured"`
+	URL        string `json:"url"`
+	Secret     string `json:"secret"` // always "***" on read
+	Enabled    bool   `json:"enabled"`
 }
 
 // GetWebhook handles GET /api/v1/settings/webhook (admin only).
@@ -634,15 +644,16 @@ func (h *SettingsHandler) GetWebhook(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if len(settings) == 0 {
-		ErrNotFound(w)
+		Ok(w, webhookResponse{})
 		return
 	}
 
 	idx := settingsToMap(settings)
 	Ok(w, webhookResponse{
-		URL:     idx[notification.KeyWebhookURL],
-		Secret:  "***",
-		Enabled: idx[notification.KeyWebhookEnabled] == "true",
+		Configured: true,
+		URL:        idx[notification.KeyWebhookURL],
+		Secret:     "***",
+		Enabled:    idx[notification.KeyWebhookEnabled] == "true",
 	})
 }
 
@@ -694,9 +705,10 @@ func (h *SettingsHandler) UpsertWebhook(w http.ResponseWriter, r *http.Request) 
 
 	logAudit(r, h.auditRepo, h.logger, "settings.webhook.update", "settings", "", map[string]any{"enabled": req.Enabled})
 	Ok(w, webhookResponse{
-		URL:     req.URL,
-		Secret:  "***",
-		Enabled: req.Enabled,
+		Configured: true,
+		URL:        req.URL,
+		Secret:     "***",
+		Enabled:    req.Enabled,
 	})
 }
 
