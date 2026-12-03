@@ -4,7 +4,8 @@ import { useI18n } from 'vue-i18n'
 import { useForm, useField } from 'vee-validate'
 import { toTypedSchema } from '@vee-validate/zod'
 import { z } from 'zod'
-import { integerInRange, MAX_RETENTION_KEEP } from '@/lib/validation'
+import { integerInRange, isHttpURL, MAX_RETENTION_KEEP } from '@/lib/validation'
+import { staleAfterHours, staleHours, staleHoursRule, staleMode, type StaleMode } from '@/lib/staleness'
 import { api, apiErrorMessage } from '@/services/api'
 import { summariseImport } from '@/lib/importSummary'
 import type { ApiResponse, CheckMode, CreateDestinationResponse, Destination, ImportDestinationResponse } from '@/types'
@@ -27,6 +28,7 @@ import {
     FieldLabel,
 } from '@/components/ui/field'
 import CronHint from '@/components/shared/CronHint.vue'
+import StaleAlertField from '@/components/shared/StaleAlertField.vue'
 import {
     Select,
     SelectContent,
@@ -207,6 +209,14 @@ function defaultValues() {
         check_schedule: DEFAULT_CHECK_SCHEDULE,
         check_mode: 'subset' as CheckMode,
         check_subset_percent: 5 as number | string,
+        // Staleness alerts and Healthchecks.io ping URLs of retention and the
+        // check.
+        retention_stale_mode: 'auto' as StaleMode,
+        retention_stale_hours: 48 as number | string,
+        retention_healthcheck_url: '',
+        check_stale_mode: 'auto' as StaleMode,
+        check_stale_hours: 336 as number | string,
+        check_healthcheck_url: '',
     }
 }
 
@@ -292,6 +302,13 @@ const schema = toTypedSchema(
         // Checked in superRefine, only for a subset check. Not a z.union:
         // @vee-validate/zod reads zod 3 union errors and fails on zod 4 ones.
         check_subset_percent: z.unknown(),
+        retention_stale_mode: z.enum(['auto', 'custom', 'off']),
+        // Checked in superRefine, only for a custom limit.
+        retention_stale_hours: z.unknown(),
+        retention_healthcheck_url: z.string().trim().refine(v => v === '' || isHttpURL(v), { error: () => t('destinationSheet.validation.urlHttp') }),
+        check_stale_mode: z.enum(['auto', 'custom', 'off']),
+        check_stale_hours: z.unknown(),
+        check_healthcheck_url: z.string().trim().refine(v => v === '' || isHttpURL(v), { error: () => t('destinationSheet.validation.urlHttp') }),
     }).superRefine((v, ctx) => {
         const issue = (path: string, message: string) => ctx.addIssue({ code: 'custom', path: [path], message })
 
@@ -326,6 +343,12 @@ const schema = toTypedSchema(
                 const result = subsetPercent.safeParse(v.check_subset_percent)
                 if (!result.success) issue('check_subset_percent', result.error.issues[0]!.message)
             }
+        }
+
+        for (const kind of ['retention', 'check'] as const) {
+            if (v[`${kind}_stale_mode`] !== 'custom') continue
+            const result = staleHoursRule.safeParse(v[`${kind}_stale_hours`])
+            if (!result.success) issue(`${kind}_stale_hours`, result.error.issues[0]!.message)
         }
 
         // The maintenance agent runs both retention sweeps and integrity checks.
@@ -396,6 +419,12 @@ const { value: checkEnabled } = useField<boolean>('check_enabled')
 const { value: checkSchedule, errorMessage: checkScheduleError } = useField<string>('check_schedule')
 const { value: checkMode } = useField<CheckMode>('check_mode')
 const { value: checkSubsetPercent, errorMessage: checkSubsetPercentError } = useField<number | string>('check_subset_percent')
+const { value: retentionStaleMode } = useField<StaleMode>('retention_stale_mode')
+const { value: retentionStaleHours, errorMessage: retentionStaleHoursError } = useField<number | string>('retention_stale_hours')
+const { value: retentionHealthcheckURL, errorMessage: retentionHealthcheckURLError } = useField<string>('retention_healthcheck_url')
+const { value: checkStaleMode } = useField<StaleMode>('check_stale_mode')
+const { value: checkStaleHours, errorMessage: checkStaleHoursError } = useField<number | string>('check_stale_hours')
+const { value: checkHealthcheckURL, errorMessage: checkHealthcheckURLError } = useField<string>('check_healthcheck_url')
 
 const retentionNeedsReview = ref(false)
 const submitError = ref<string | null>(null)
@@ -406,6 +435,14 @@ const creationDone = ref(false)
 const importSummary = computed(() =>
     importResult.value ? summariseImport(importResult.value) : null,
 )
+
+// savedAutoLimit returns the automatic staleness limit the server computed for
+// the destination being edited, while its saved setting is automatic.
+function savedAutoLimit(kind: 'retention' | 'check'): number | undefined {
+    const d = props.destination
+    if (!isEdit.value || !d || d[`${kind}_stale_after_hours`] !== -1) return undefined
+    return d[`${kind}_stale_limit_hours`] || undefined
+}
 
 // The maintenance agent runs both retention sweeps and integrity checks, so
 // it is needed as soon as either is on.
@@ -451,6 +488,12 @@ function valuesFromDestination(dest: Destination, asClone: boolean): FormValues 
         check_schedule: dest.check_schedule || DEFAULT_CHECK_SCHEDULE,
         check_mode: dest.check_mode,
         check_subset_percent: dest.check_subset_percent,
+        retention_stale_mode: staleMode(dest.retention_stale_after_hours),
+        retention_stale_hours: staleHours(dest.retention_stale_after_hours),
+        retention_healthcheck_url: dest.retention_healthcheck_url ?? '',
+        check_stale_mode: staleMode(dest.check_stale_after_hours),
+        check_stale_hours: staleHours(dest.check_stale_after_hours),
+        check_healthcheck_url: dest.check_healthcheck_url ?? '',
     }
 
     switch (dest.type as DestType) {
@@ -535,6 +578,10 @@ const onSubmit = handleSubmit(async (formValues) => {
         check_schedule: values.check_schedule,
         check_mode: values.check_mode,
         check_subset_percent: Number(values.check_subset_percent),
+        retention_stale_after_hours: staleAfterHours(values.retention_stale_mode, values.retention_stale_hours as number | string),
+        retention_healthcheck_url: values.retention_healthcheck_url,
+        check_stale_after_hours: staleAfterHours(values.check_stale_mode, values.check_stale_hours as number | string),
+        check_healthcheck_url: values.check_healthcheck_url,
     }
 
     try {
@@ -1031,6 +1078,18 @@ function onOpenChange(value: boolean) {
                                 </Field>
                             </div>
                             <FieldError v-if="retentionKeepError">{{ retentionKeepError }}</FieldError>
+
+                            <StaleAlertField id="retention-stale" v-model:mode="retentionStaleMode" v-model:hours="retentionStaleHours"
+                                :label="t('destinationSheet.retentionStaleAlert')" :help="t('destinationSheet.retentionStaleAlertHelp')"
+                                :limit-hours="savedAutoLimit('retention')" :error="retentionStaleHoursError" />
+                            <Field>
+                                <FieldLabel for="retention-healthcheck-url">{{ t('destinationSheet.retentionHealthchecks') }}</FieldLabel>
+                                <Input id="retention-healthcheck-url" v-model="retentionHealthcheckURL" placeholder="https://hc-ping.com/your-uuid"
+                                    autocomplete="off" data-bwignore data-1p-ignore data-lpignore="true"
+                                    :class="retentionHealthcheckURLError ? 'border-destructive focus-visible:ring-destructive/30' : ''" />
+                                <FieldError v-if="retentionHealthcheckURLError">{{ retentionHealthcheckURLError }}</FieldError>
+                                <p class="text-muted-foreground text-xs">{{ t('destinationSheet.retentionHealthchecksHelp') }}</p>
+                            </Field>
                         </template>
                     </template>
 
@@ -1092,6 +1151,18 @@ function onOpenChange(value: boolean) {
                                 :class="checkScheduleError ? 'border-destructive focus-visible:ring-destructive/30' : ''" />
                             <FieldError v-if="checkScheduleError">{{ checkScheduleError }}</FieldError>
                             <CronHint v-else :expression="checkSchedule" />
+                        </Field>
+
+                        <StaleAlertField id="check-stale" v-model:mode="checkStaleMode" v-model:hours="checkStaleHours"
+                            :label="t('destinationSheet.checkStaleAlert')" :help="t('destinationSheet.checkStaleAlertHelp')"
+                            :limit-hours="savedAutoLimit('check')" :error="checkStaleHoursError" />
+                        <Field>
+                            <FieldLabel for="check-healthcheck-url">{{ t('destinationSheet.checkHealthchecks') }}</FieldLabel>
+                            <Input id="check-healthcheck-url" v-model="checkHealthcheckURL" placeholder="https://hc-ping.com/your-uuid"
+                                autocomplete="off" data-bwignore data-1p-ignore data-lpignore="true"
+                                :class="checkHealthcheckURLError ? 'border-destructive focus-visible:ring-destructive/30' : ''" />
+                            <FieldError v-if="checkHealthcheckURLError">{{ checkHealthcheckURLError }}</FieldError>
+                            <p class="text-muted-foreground text-xs">{{ t('destinationSheet.checkHealthchecksHelp') }}</p>
                         </Field>
                     </template>
 

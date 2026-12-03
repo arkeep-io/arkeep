@@ -239,7 +239,7 @@ func newTestEnvWithBaseURL(t *testing.T, baseURL string) *testEnv {
 		APITokens:             deps.apiTokens,
 		APITokenValidator:     auth.NewAPITokenValidator(deps.apiTokens, deps.users, zap.NewNop()),
 		Mailer:                mailer,
-		Pinger:                healthcheck.NewPinger(deps.jobs, deps.policies, zap.NewNop()),
+		Pinger:                healthcheck.NewPinger(deps.jobs, deps.policies, deps.dests, zap.NewNop()),
 		PublicBaseURL:         baseURL,
 		Secure:                false,
 		AutoCerts:             nil,

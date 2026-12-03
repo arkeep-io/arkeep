@@ -194,6 +194,14 @@ const zhCN: MessageSchema = {
     zoneSuffix: '（{zone}）',
     invalid: '不是有效的 cron 表达式',
   },
+  staleAlert: {
+    auto: '自动',
+    custom: '自定义',
+    off: '关闭',
+    hours: '小时',
+    hoursLabel: '小时数',
+    currentLimit: '当前为 {hours} 小时，根据计划计算。',
+  },
   common: {
     save: '保存',
     cancel: '取消',
@@ -790,6 +798,9 @@ const zhCN: MessageSchema = {
     notificationsHelp: '覆盖“设置 → 通知”中针对此策略任务的事件开关（邮件、Webhook 和通知渠道）。',
     onSuccess: '成功时',
     onFailure: '失败时',
+    staleAlert: '逾期告警',
+    staleAlertHelp:
+      '当此策略的备份超过该时长未成功时通知管理员一次，恢复成功后再通知一次。自动模式允许的时长为计划运行最长间隔的两倍。',
     healthchecks: 'Healthchecks.io',
     healthchecksHelp:
       'Healthchecks 检查的 Ping URL。每次备份会 Ping /start、成功时 Ping 该 URL 本身、失败时 Ping /fail，并以任务 ID 作为运行 ID — 因此完全未运行的备份也会触发告警。留空表示禁用。',
@@ -946,6 +957,18 @@ const zhCN: MessageSchema = {
     cancel: '取消',
     cloneName: '{name} 的副本',
     submitFailed: '发生错误',
+    retentionStaleAlert: '保留策略逾期告警',
+    retentionStaleAlertHelp:
+      '当保留清理超过该时长未成功时通知管理员一次，恢复成功后再通知一次。自动模式允许的时长为计划清理最长间隔的两倍。',
+    retentionHealthchecks: '保留清理 Healthchecks.io Ping URL',
+    retentionHealthchecksHelp:
+      '每次保留清理会 Ping /start，成功时 Ping 该 URL 本身，失败或计划的清理无法启动时 Ping /fail。留空表示禁用。',
+    checkStaleAlert: '完整性检查逾期告警',
+    checkStaleAlertHelp:
+      '当完整性检查超过该时长未成功时通知管理员一次，恢复成功后再通知一次。自动模式允许的时长为计划检查最长间隔的两倍。',
+    checkHealthchecks: '完整性检查 Healthchecks.io Ping URL',
+    checkHealthchecksHelp:
+      '每次完整性检查会 Ping /start，成功时 Ping 该 URL 本身，失败或计划的检查无法启动时 Ping /fail。留空表示禁用。',
     validation: {
       pathRequired: '路径为必填项',
       bucketRequired: '存储桶为必填项',

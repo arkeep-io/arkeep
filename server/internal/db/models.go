@@ -306,6 +306,21 @@ type Destination struct {
 	LastCheckStatus string     `gorm:"not null;default:''"`
 	LastCheckJobID  *uuid.UUID `gorm:"type:text"`
 
+	// Staleness alerts for the maintenance runs, as Policy.StaleAfterHours
+	// is for backups: the admins are told when retention (or the integrity
+	// check) has not succeeded for this many hours. StaleOff turns it off and
+	// StaleAuto derives the limit from RetentionSchedule (CheckSchedule).
+	// *StaleSince are written only by DestinationRepository.SetStaleSince.
+	RetentionStaleAfterHours int        `gorm:"not null"`
+	RetentionStaleSince      *time.Time `gorm:"->"`
+	CheckStaleAfterHours     int        `gorm:"not null"`
+	CheckStaleSince          *time.Time `gorm:"->"`
+	// Optional Healthchecks.io ping URLs: retention and check jobs ping them
+	// on start, success and failure (see internal/healthcheck), as backups
+	// ping Policy.HealthcheckURL. Empty disables the pings.
+	RetentionHealthcheckURL string `gorm:"type:text;not null;default:''"`
+	CheckHealthcheckURL     string `gorm:"type:text;not null;default:''"`
+
 	// Maintenance mode (ADR 0026). While it is active no job can claim the
 	// destination (TryAcquireBusyAll), so scheduled work waits in the queue
 	// and starts once it ends. MaintenanceJobID is set when a repair put the
@@ -385,9 +400,36 @@ type Policy struct {
 	// it on start, success and failure (see internal/healthcheck). Empty
 	// disables the pings.
 	HealthcheckURL string `gorm:"type:text;not null;default:''"`
-	LastRunAt      *time.Time
-	NextRunAt      *time.Time
+	// StaleAfterHours is the staleness alert (see internal/staleness): the
+	// admins are told when the policy has had no successful backup for this
+	// many hours. StaleOff turns it off and StaleAuto derives the limit from
+	// the schedule. No `default` tag, as for ResumeInterrupted: an explicit 0
+	// must not be replaced by a default on insert.
+	StaleAfterHours int `gorm:"not null"`
+	// StaleSince is when the breach of StaleAfterHours was reported, nil while
+	// there is none. Read-only for GORM so that Save on a stale copy can never
+	// set or clear it: it is written only by PolicyRepository.SetStaleSince.
+	StaleSince *time.Time `gorm:"->"`
+	LastRunAt  *time.Time
+	NextRunAt  *time.Time
 }
+
+// Special values of the staleness alert limits (Policy.StaleAfterHours,
+// Destination.RetentionStaleAfterHours and CheckStaleAfterHours); any
+// positive value is the limit in hours.
+const (
+	StaleOff  = 0  // no staleness alert
+	StaleAuto = -1 // derive the limit from the schedule
+	// StaleMaxHours bounds an explicit limit: one year.
+	StaleMaxHours = 8760
+)
+
+// Kinds of runs the staleness alerts watch (see internal/staleness).
+const (
+	StaleKindBackup    = "backup"
+	StaleKindRetention = "retention"
+	StaleKindCheck     = "check"
+)
 
 // Values of Policy.NotifyOnSuccess / Policy.NotifyOnFailure.
 const (
