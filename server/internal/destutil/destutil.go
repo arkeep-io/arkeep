@@ -251,8 +251,9 @@ func BuildEnv(dest *db.Destination) map[string]string {
 // the Config JSON; the private key and password come from the (decrypted)
 // Credentials JSON. The private key is passed inline via key_pem (rclone wants
 // it on a single line with newlines as the literal "\n"); the password is
-// obscured as rclone requires. Host key verification is intentionally left at
-// rclone's default (none).
+// obscured as rclone requires. Without a pinned host key, host key verification
+// is left at rclone's default (none); with one, the agent gets a known_hosts
+// file and rclone offers only the pinned keys' algorithms.
 func buildSFTPEnv(dest *db.Destination, env map[string]string) {
 	var cfg sftpConfig
 	if err := json.Unmarshal([]byte(dest.Config), &cfg); err != nil || cfg.Host == "" {
@@ -273,6 +274,11 @@ func buildSFTPEnv(dest *db.Destination, env map[string]string) {
 		// check is skipped rather than sent half-read.
 		if keys, err := ParseHostKeys(cfg.HostKey); err == nil {
 			env[SFTPKnownHostsEnv] = knownHostsContent(cfg.Host, cfg.Port, keys)
+			// Offer only the algorithms of the pinned keys, so a server with
+			// other key types presents a pinned one (see HostKeyAlgorithms).
+			if algos := HostKeyAlgorithms(keys); algos != "" {
+				env[prefix+"HOST_KEY_ALGORITHMS"] = algos
+			}
 		}
 	}
 
