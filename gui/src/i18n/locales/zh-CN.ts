@@ -786,6 +786,12 @@ const zhCN: MessageSchema = {
     resumeInterrupted: '恢复中断的备份',
     resumeHelp:
       '如果代理在备份过程中断开（例如笔记本休眠或断电），在代理重新连接后立即重试，而不是等到下一个计划时间。Restic 会保留已上传的内容，因此重试只传输缺失部分。',
+    bandwidth: '带宽限制',
+    bandwidthHelp:
+      '限制此策略备份的上传和下载速度，避免占满整个网络链路。0 表示使用代理的默认限制（代理上的 ARKEEP_LIMIT_UPLOAD 和 ARKEEP_LIMIT_DOWNLOAD），未设置时不限速。将作为 --limit-upload 和 --limit-download 传给 restic。',
+    uploadLimit: '上传限制',
+    downloadLimit: '下载限制',
+    rateUnit: '{unit}/s',
     notifications: '通知',
     notificationsHelp: '覆盖“设置 → 通知”中针对此策略任务的事件开关（邮件、Webhook 和通知渠道）。',
     onSuccess: '成功时',
