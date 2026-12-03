@@ -297,6 +297,7 @@ func NewRouter(cfg RouterConfig) *chi.Mux {
 			r.Get("/destinations/{id}", destinationHandler.GetByID)
 			r.With(RequireRole("admin")).Patch("/destinations/{id}", destinationHandler.Update)
 			r.With(RequireRole("admin")).Delete("/destinations/{id}", destinationHandler.Delete)
+			r.With(RequireRole("admin")).Get("/destinations/{id}/usage", destinationHandler.Usage)
 			r.With(RequireRole("admin")).Post("/destinations/{id}/import", destinationHandler.Import)
 			r.With(RequireRole("admin")).Post("/destinations/{id}/check-repo", destinationHandler.CheckRepo)
 			r.With(RequireRole("admin")).Post("/destinations/{id}/trigger-retention", destinationHandler.TriggerRetention)
