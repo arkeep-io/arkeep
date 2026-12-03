@@ -86,7 +86,13 @@ const breadcrumbs = computed<Crumb[]>(() => {
                 </div>
             </header>
             <div id="main-content" class="flex-1 overflow-y-auto">
-                <RouterView />
+                <!-- Keyed on the route params: the detail pages load their
+                     object once, for the id they were created with, so going
+                     from one object's page straight to another's must create
+                     the page again. A query change keeps the page. -->
+                <RouterView v-slot="{ Component, route: viewRoute }">
+                    <component :is="Component" :key="JSON.stringify(viewRoute.params)" />
+                </RouterView>
             </div>
         </SidebarInset>
     </SidebarProvider>
