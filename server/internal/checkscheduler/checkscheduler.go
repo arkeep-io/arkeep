@@ -41,6 +41,7 @@ import (
 	"github.com/arkeep-io/arkeep/server/internal/db"
 	"github.com/arkeep-io/arkeep/server/internal/destqueue"
 	"github.com/arkeep-io/arkeep/server/internal/destutil"
+	"github.com/arkeep-io/arkeep/server/internal/healthcheck"
 	"github.com/arkeep-io/arkeep/server/internal/repositories"
 	proto "github.com/arkeep-io/arkeep/shared/proto"
 )
@@ -87,6 +88,19 @@ type CheckScheduler struct {
 	// queue holds checks whose destination is busy. Required before the
 	// first check; set via SetQueue.
 	queue *destqueue.Dispatcher
+	// pinger may be nil. Set via SetPinger; used to ping the destination's
+	// Healthchecks check when a scheduled run is skipped.
+	pinger *healthcheck.Pinger
+}
+
+// errAlreadyActive ends the error of a run skipped because one of the same
+// kind is already pending, queued or running: that one does the work.
+var errAlreadyActive = errors.New("already queued or running")
+
+// SetPinger attaches the Healthchecks pinger. Safe to skip: without it, a
+// scheduled run that is skipped sends no /fail ping.
+func (s *CheckScheduler) SetPinger(p *healthcheck.Pinger) {
+	s.pinger = p
 }
 
 // SetQueue attaches the destination queue. Must be called before Start.
@@ -170,30 +184,39 @@ func (s *CheckScheduler) addJob(dest *db.Destination) error {
 	destID := dest.ID
 	_, err := s.cron.NewJob(
 		gocron.CronJob(dest.CheckSchedule, false),
-		gocron.NewTask(func() {
-			ctx := context.Background()
-			d, err := s.dests.GetByID(ctx, destID)
-			if err != nil {
-				s.logger.Warn("failed to reload destination for check tick",
-					zap.String("destination_id", destID.String()),
-					zap.Error(err),
-				)
-				return
-			}
-			if !eligible(d) {
-				return
-			}
-			if _, err := s.runJob(ctx, d); err != nil {
-				s.logger.Warn("check tick did not dispatch",
-					zap.String("destination_id", destID.String()),
-					zap.Error(err),
-				)
-			}
-		}),
+		gocron.NewTask(func() { s.tick(context.Background(), destID) }),
 		gocron.WithTags(destID.String()),
 		gocron.WithSingletonMode(gocron.LimitModeReschedule),
 	)
 	return err
+}
+
+// tick is a scheduled run of the destination: it starts a check unless the
+// destination no longer qualifies for one.
+func (s *CheckScheduler) tick(ctx context.Context, destID uuid.UUID) {
+	d, err := s.dests.GetByID(ctx, destID)
+	if err != nil {
+		s.logger.Warn("failed to reload destination for check tick",
+			zap.String("destination_id", destID.String()),
+			zap.Error(err),
+		)
+		return
+	}
+	if !eligible(d) {
+		return
+	}
+	if _, err := s.runJob(ctx, d); err != nil {
+		s.logger.Warn("check tick did not dispatch",
+			zap.String("destination_id", destID.String()),
+			zap.Error(err),
+		)
+		// Nothing ran and nothing will until the next tick: tell the
+		// destination's Healthchecks check now rather than after its grace
+		// time. A run already in flight does the work, so is no failure.
+		if !errors.Is(err, errAlreadyActive) {
+			s.pinger.ReportSkipped(ctx, d, "check", err.Error())
+		}
+	}
 }
 
 // AddDestination schedules a destination's integrity check. Safe to call
@@ -276,7 +299,7 @@ func (s *CheckScheduler) runJob(ctx context.Context, dest *db.Destination) (*db.
 		return nil, err
 	}
 	if active {
-		return nil, fmt.Errorf("a check of destination %s is already queued or running", dest.ID)
+		return nil, fmt.Errorf("a check of destination %s is %w", dest.ID, errAlreadyActive)
 	}
 
 	job := &db.Job{
