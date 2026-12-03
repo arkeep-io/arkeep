@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -51,6 +52,11 @@ const (
 	// BucketNamesB2 is Backblaze's rule: 6 to 63 letters, digits and
 	// hyphens, not starting with "b2-".
 	BucketNamesB2 = "b2"
+	// BucketNamesCompatible is the rule of Other S3-compatible: the DNS rule
+	// with upper-case letters allowed, because destinations saved before the
+	// presets existed are Other and may point at a provider that accepts
+	// them (Backblaze B2 does).
+	BucketNamesCompatible = "compatible"
 )
 
 // Bucket lookup styles of restic's s3 backend (-o s3.bucket-lookup).
@@ -60,8 +66,9 @@ const (
 	BucketLookupDNS  = "dns"
 )
 
-// OtherID is the preset for any S3-compatible endpoint: no endpoint, region
-// or bucket name checks, exactly the form of earlier versions.
+// OtherID is the preset for any S3-compatible endpoint: no endpoint shape or
+// region list, and the lenient BucketNamesCompatible rule. Its endpoint must
+// still be a host[:port] or an http(s) URL of one (CheckEndpoint).
 const OtherID = "other"
 
 // MaxCACertSize bounds the custom CA bundle of a destination.
@@ -318,33 +325,33 @@ var Providers = []Provider{
 	{
 		ID: "minio", Name: "MinIO", Group: GroupSelfHosted,
 		DefaultRegion: "us-east-1",
-		BucketLookup:  BucketLookupPath,
-		ObjectLock:    LockS3, ObjectLockAtCreation: true,
+		BucketLookup:  BucketLookupPath, BucketNames: BucketNamesDNS,
+		ObjectLock: LockS3, ObjectLockAtCreation: true,
 		DocsURL: "https://github.com/minio/minio",
 	},
 	{
 		ID: "garage", Name: "Garage", Group: GroupSelfHosted,
 		DefaultRegion: "garage",
-		BucketLookup:  BucketLookupPath,
-		ObjectLock:    LockNone,
-		DocsURL:       "https://garagehq.deuxfleurs.fr/documentation/reference-manual/s3-compatibility/",
+		BucketLookup:  BucketLookupPath, BucketNames: BucketNamesDNS,
+		ObjectLock: LockNone,
+		DocsURL:    "https://garagehq.deuxfleurs.fr/documentation/reference-manual/s3-compatibility/",
 	},
 	{
 		ID: "seaweedfs", Name: "SeaweedFS", Group: GroupSelfHosted,
-		BucketLookup: BucketLookupPath,
-		ObjectLock:   LockS3, ObjectLockAtCreation: true,
+		BucketLookup: BucketLookupPath, BucketNames: BucketNamesDNS,
+		ObjectLock: LockS3, ObjectLockAtCreation: true,
 		DocsURL: "https://github.com/seaweedfs/seaweedfs/wiki/S3-Object-Lock-and-Retention",
 	},
 	{
 		ID: "ceph", Name: "Ceph RGW", Group: GroupSelfHosted,
-		BucketLookup: BucketLookupPath,
-		ObjectLock:   LockS3,
-		DocsURL:      "https://docs.ceph.com/en/latest/radosgw/s3/",
+		BucketLookup: BucketLookupPath, BucketNames: BucketNamesDNS,
+		ObjectLock: LockS3,
+		DocsURL:    "https://docs.ceph.com/en/latest/radosgw/s3/",
 	},
 	{
 		ID: OtherID, Name: "Other S3-compatible", Group: GroupOther,
-		BucketLookup: BucketLookupAuto,
-		ObjectLock:   LockUnknown,
+		BucketLookup: BucketLookupAuto, BucketNames: BucketNamesCompatible,
+		ObjectLock: LockUnknown,
 	},
 }
 
@@ -439,7 +446,15 @@ var bucketRules = map[string]struct {
 		regexp.MustCompile(`^[A-Za-z0-9-]{6,63}$`),
 		`6 to 63 letters, digits and hyphens, not starting with "b2-"`,
 	},
+	BucketNamesCompatible: {
+		regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9.-]{1,61}[A-Za-z0-9]$`),
+		"3 to 63 letters, digits, dots and hyphens, starting and ending with a letter or digit, not an IP address",
+	},
 }
+
+// ipv4Re matches a name formatted as an IPv4 address, which S3 refuses as a
+// bucket name.
+var ipv4Re = regexp.MustCompile(`^[0-9]{1,3}(\.[0-9]{1,3}){3}$`)
 
 // CheckBucketName checks bucket against the provider's naming rule.
 func (p *Provider) CheckBucketName(bucket string) error {
@@ -447,12 +462,38 @@ func (p *Provider) CheckBucketName(bucket string) error {
 	if !ok {
 		return nil
 	}
-	valid := rule.re.MatchString(bucket) && !strings.Contains(bucket, "..")
+	valid := rule.re.MatchString(bucket) && !strings.Contains(bucket, "..") && !ipv4Re.MatchString(bucket)
 	if p.BucketNames == BucketNamesB2 && strings.HasPrefix(strings.ToLower(bucket), "b2-") {
 		valid = false
 	}
 	if !valid {
-		return fmt.Errorf("config.bucket is not a valid %s bucket name: use %s", p.Name, rule.text)
+		return fmt.Errorf("config.bucket is not a valid bucket name for %s: use %s", p.Name, rule.text)
+	}
+	return nil
+}
+
+// EndpointPattern is the shape every S3 endpoint must have, whatever the
+// provider: an optional http(s) scheme, then a host name, an IPv4 address or
+// a bracketed IPv6 address, an optional port, and at most a trailing slash.
+// It is matched against the lowercased endpoint and written in a syntax Go
+// and JavaScript share: gui/src/lib/s3Providers.ts holds the same pattern.
+// Host labels may carry underscores, as container and service names do.
+const EndpointPattern = `^(?:https?://)?(?:\[[0-9a-f:.]+\]|[a-z0-9_](?:[a-z0-9_-]*[a-z0-9_])?(?:\.[a-z0-9_](?:[a-z0-9_-]*[a-z0-9_])?)*)(?::([0-9]{1,5}))?/?$`
+
+var endpointRe = regexp.MustCompile(EndpointPattern)
+
+// CheckEndpoint checks that endpoint is a host[:port], or an http(s) URL of
+// one, as restic's s3 backend takes it: no spaces, path, query or
+// credentials, and a port between 1 and 65535.
+func CheckEndpoint(endpoint string) error {
+	m := endpointRe.FindStringSubmatch(strings.ToLower(strings.TrimSpace(endpoint)))
+	if m != nil && m[1] != "" {
+		if port, err := strconv.Atoi(m[1]); err != nil || port < 1 || port > 65535 {
+			m = nil
+		}
+	}
+	if m == nil {
+		return errors.New("config.endpoint must be a host name or address with an optional port, or an http(s) URL of one, such as https://s3.example.com:9000")
 	}
 	return nil
 }
@@ -542,9 +583,12 @@ func CheckConfig(cfg map[string]string) error {
 	if err := p.CheckBucketName(strings.Trim(strings.TrimSpace(cfg["bucket"]), "/")); err != nil {
 		return err
 	}
+	if err := CheckEndpoint(cfg["endpoint"]); err != nil {
+		return err
+	}
 	endpointRegion, ok := p.MatchEndpoint(cfg["endpoint"])
 	if !ok {
-		return fmt.Errorf("config.endpoint does not look like a %s endpoint (expected %s); choose %q for a custom endpoint",
+		return fmt.Errorf("config.endpoint does not match the endpoints of %s (expected %s); choose %q for a custom endpoint",
 			p.Name, strings.Join(p.Endpoints, " or "), "Other S3-compatible")
 	}
 	region := strings.TrimSpace(cfg["region"])

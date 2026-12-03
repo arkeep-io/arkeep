@@ -10,6 +10,7 @@ import {
   noteKey,
   storageClassProblem,
   validBucketName,
+  validEndpoint,
 } from './s3Providers'
 
 describe('S3 provider presets', () => {
@@ -52,7 +53,45 @@ describe('S3 provider presets', () => {
     expect(validBucketName(findProvider('backblaze-b2'), 'MyBackups')).toBe(true)
     expect(validBucketName(findProvider('backblaze-b2'), 'b2-backups')).toBe(false)
     expect(validBucketName(findProvider('cloudflare-r2'), 'my.backups')).toBe(false)
-    expect(validBucketName(findProvider('other'), 'Any_Thing')).toBe(true)
+    // Self-hosted presets and Other have no endpoint shapes, but bucket
+    // names are still checked.
+    expect(validBucketName(findProvider('minio'), 'Bad_Bucket')).toBe(false)
+    expect(validBucketName(findProvider('garage'), 'backups')).toBe(true)
+    expect(validBucketName(findProvider('ceph'), '192.168.1.10')).toBe(false)
+    expect(validBucketName(findProvider('seaweedfs'), 'ab')).toBe(false)
+    expect(validBucketName(findProvider('other'), 'Any_Thing')).toBe(false)
+    expect(validBucketName(findProvider('other'), 'Team-Backups')).toBe(true)
+  })
+
+  // The same cases as TestCheckEndpoint in shared/s3provider.
+  it.each([
+    ['s3.example.com', true],
+    ['https://s3.example.com', true],
+    ['http://10.0.0.5:9000', true],
+    ['HTTPS://S3.Example.com:443/', true],
+    ['minio_1:9000', true],
+    ['[::1]:9000', true],
+    ['localhost', true],
+    ['not a url', false],
+    ['', false],
+    ['https://', false],
+    ['ftp://s3.example.com', false],
+    ['s3.example.com:0', false],
+    ['s3.example.com:70000', false],
+    ['s3.example.com/bucket', false],
+    ['https://user@s3.example.com', false],
+    ['s3..example.com', false],
+    ['-s3.example.com', false],
+  ])('checks the shape of endpoint %s', (endpoint, ok) => {
+    expect(validEndpoint(endpoint)).toBe(ok)
+  })
+
+  it('names the provider without an article in every locale', () => {
+    for (const locale of ['en', 'zh-CN'] as const) {
+      const text = i18n.global.t('destinationSheet.validation.endpointProvider', { provider: 'Amazon S3', shapes: 's3.amazonaws.com' }, { locale })
+      expect(text).toContain('Amazon S3')
+      expect(text).not.toMatch(/\ba Amazon\b/)
+    }
   })
 
   it('checks storage classes and CA bundles', () => {

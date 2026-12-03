@@ -8,7 +8,7 @@ import table from './s3Providers.json'
 export type S3ProviderGroup = 'cloud' | 'self_hosted' | 'other'
 export type ObjectLockSupport = 's3' | 'provider' | 'none' | 'unknown'
 export type BucketLookup = 'auto' | 'path' | 'dns'
-export type BucketNameRule = 'dns' | 'no_dots' | 'b2' | ''
+export type BucketNameRule = 'dns' | 'no_dots' | 'b2' | 'compatible' | ''
 
 export interface S3Provider {
   id: string
@@ -73,13 +73,32 @@ const BUCKET_RULES: Record<Exclude<BucketNameRule, ''>, RegExp> = {
   dns: /^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/,
   no_dots: /^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/,
   b2: /^[A-Za-z0-9-]{6,63}$/,
+  // Other S3-compatible: the DNS rule with upper-case letters allowed.
+  compatible: /^[A-Za-z0-9][A-Za-z0-9.-]{1,61}[A-Za-z0-9]$/,
 }
+
+// A name formatted as an IPv4 address, which S3 refuses as a bucket name.
+const IPV4 = /^[0-9]{1,3}(\.[0-9]{1,3}){3}$/
 
 // validBucketName checks a bucket name against the provider's naming rule.
 export function validBucketName(provider: S3Provider, bucket: string): boolean {
   if (!provider.bucket_names) return true
-  if (!BUCKET_RULES[provider.bucket_names].test(bucket) || bucket.includes('..')) return false
+  if (!BUCKET_RULES[provider.bucket_names].test(bucket) || bucket.includes('..') || IPV4.test(bucket)) return false
   return !(provider.bucket_names === 'b2' && bucket.toLowerCase().startsWith('b2-'))
+}
+
+// The shape of every S3 endpoint, whatever the provider: an optional http(s)
+// scheme, a host name, an IPv4 address or a bracketed IPv6 address, an
+// optional port, and at most a trailing slash. The same pattern as
+// s3provider.EndpointPattern, which the server checks.
+const ENDPOINT = /^(?:https?:\/\/)?(?:\[[0-9a-f:.]+\]|[a-z0-9_](?:[a-z0-9_-]*[a-z0-9_])?(?:\.[a-z0-9_](?:[a-z0-9_-]*[a-z0-9_])?)*)(?::([0-9]{1,5}))?\/?$/
+
+// validEndpoint reports whether endpoint is a host[:port], or an http(s) URL
+// of one, with a port between 1 and 65535.
+export function validEndpoint(endpoint: string): boolean {
+  const m = ENDPOINT.exec(endpoint.trim().toLowerCase())
+  if (!m) return false
+  return m[1] === undefined || (Number(m[1]) >= 1 && Number(m[1]) <= 65535)
 }
 
 const STORAGE_CLASS = /^[A-Z][A-Z0-9_]{0,63}$/

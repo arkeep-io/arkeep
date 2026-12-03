@@ -19,6 +19,7 @@ import {
     noteKey,
     storageClassProblem,
     validBucketName,
+    validEndpoint,
     type BucketLookup,
 } from '@/lib/s3Providers'
 import type { ApiResponse, CheckMode, CreateDestinationResponse, Destination, ImportDestinationResponse } from '@/types'
@@ -122,10 +123,12 @@ const configSchemas: Record<DestType, z.ZodObject<any>> = {
         const issue = (path: string, message: string) => ctx.addIssue({ code: 'custom', path: [path], message })
         const provider = findProvider(c.provider)
         if (c.bucket && !validBucketName(provider, c.bucket)) {
-            const rule = { dns: 'bucketNameDns', no_dots: 'bucketNameNoDots', b2: 'bucketNameB2' }[provider.bucket_names || 'dns']
+            const rule = { dns: 'bucketNameDns', no_dots: 'bucketNameNoDots', b2: 'bucketNameB2', compatible: 'bucketNameCompatible' }[provider.bucket_names || 'dns']
             issue('bucket', t(`destinationSheet.validation.${rule}`))
         }
-        const endpoint = c.endpoint ? matchEndpoint(provider, c.endpoint) : { ok: true, region: '' }
+        const endpointShape = !c.endpoint || validEndpoint(c.endpoint)
+        if (!endpointShape) issue('endpoint', t('destinationSheet.validation.endpointFormat'))
+        const endpoint = c.endpoint && endpointShape ? matchEndpoint(provider, c.endpoint) : { ok: true, region: '' }
         if (!endpoint.ok) {
             issue('endpoint', t('destinationSheet.validation.endpointProvider', { provider: provider.name, shapes: endpointShapes(provider) }))
         }

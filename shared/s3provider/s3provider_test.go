@@ -156,6 +156,34 @@ func TestMatchEndpoint(t *testing.T) {
 	}
 }
 
+// TestCheckEndpoint holds the same cases as the endpoint shape test in
+// gui/src/lib/s3Providers.test.ts: the pattern is written for both engines.
+func TestCheckEndpoint(t *testing.T) {
+	for endpoint, want := range map[string]bool{
+		"s3.example.com":              true,
+		"https://s3.example.com":      true,
+		"http://10.0.0.5:9000":        true,
+		"HTTPS://S3.Example.com:443/": true,
+		"minio_1:9000":                true,
+		"[::1]:9000":                  true,
+		"localhost":                   true,
+		"not a url":                   false,
+		"":                            false,
+		"https://":                    false,
+		"ftp://s3.example.com":        false,
+		"s3.example.com:0":            false,
+		"s3.example.com:70000":        false,
+		"s3.example.com/bucket":       false,
+		"https://user@s3.example.com": false,
+		"s3..example.com":             false,
+		"-s3.example.com":             false,
+	} {
+		if got := CheckEndpoint(endpoint) == nil; got != want {
+			t.Errorf("CheckEndpoint(%q) ok = %v, want %v", endpoint, got, want)
+		}
+	}
+}
+
 func TestLookupEmptyIsOther(t *testing.T) {
 	p, ok := Lookup("")
 	if !ok || p.ID != OtherID {
@@ -203,7 +231,8 @@ func TestCheckConfig(t *testing.T) {
 		wantErr string
 	}{
 		{"legacy config without provider", base(), ""},
-		{"legacy odd bucket name stays valid", base("bucket", "My_Bucket"), ""},
+		{"legacy upper-case bucket name stays valid", base("bucket", "My-Bucket"), ""},
+		{"legacy underscore bucket name", base("bucket", "My_Bucket"), "not a valid bucket name for Other S3-compatible"},
 		{"unknown provider", base("provider", "acme"), "not a known S3 provider"},
 		{"all options", base("bucket_lookup", "path", "storage_class", "STANDARD_IA", "list_objects_v1", "true", "ca_cert", ca), ""},
 		{"bad bucket lookup", base("bucket_lookup", "vhost"), "bucket_lookup"},
@@ -216,16 +245,23 @@ func TestCheckConfig(t *testing.T) {
 		{"CA with trailing junk", base("ca_cert", ca+"junk"), "PEM certificates"},
 		{"oversized CA", base("ca_cert", strings.Repeat(ca, 200)), "must not exceed"},
 		{"b2 ok", base("provider", "backblaze-b2", "bucket", "Backups-2026", "endpoint", "s3.us-west-004.backblazeb2.com", "region", "us-west-004"), ""},
-		{"b2 wrong endpoint", base("provider", "backblaze-b2", "bucket", "backups-2026"), "does not look like a Backblaze B2 endpoint"},
+		{"b2 wrong endpoint", base("provider", "backblaze-b2", "bucket", "backups-2026"), "does not match the endpoints of Backblaze B2"},
 		{"b2 region mismatch", base("provider", "backblaze-b2", "bucket", "backups-2026", "endpoint", "s3.us-west-004.backblazeb2.com", "region", "eu-central-003"), "does not match the region of the endpoint"},
-		{"b2 short bucket", base("provider", "backblaze-b2", "bucket", "bkp", "endpoint", "s3.us-west-004.backblazeb2.com"), "not a valid Backblaze B2 bucket name"},
-		{"b2 reserved prefix", base("provider", "backblaze-b2", "bucket", "b2-backups", "endpoint", "s3.us-west-004.backblazeb2.com"), "not a valid Backblaze B2 bucket name"},
-		{"aws upper-case bucket", base("provider", "aws", "bucket", "MyBackups", "endpoint", "s3.amazonaws.com"), "not a valid Amazon S3 bucket name"},
-		{"aws double dot", base("provider", "aws", "bucket", "my..backups", "endpoint", "s3.amazonaws.com"), "not a valid Amazon S3 bucket name"},
+		{"b2 short bucket", base("provider", "backblaze-b2", "bucket", "bkp", "endpoint", "s3.us-west-004.backblazeb2.com"), "not a valid bucket name for Backblaze B2"},
+		{"b2 reserved prefix", base("provider", "backblaze-b2", "bucket", "b2-backups", "endpoint", "s3.us-west-004.backblazeb2.com"), "not a valid bucket name for Backblaze B2"},
+		{"aws upper-case bucket", base("provider", "aws", "bucket", "MyBackups", "endpoint", "s3.amazonaws.com"), "not a valid bucket name for Amazon S3"},
+		{"aws double dot", base("provider", "aws", "bucket", "my..backups", "endpoint", "s3.amazonaws.com"), "not a valid bucket name for Amazon S3"},
 		{"r2 ok", base("provider", "cloudflare-r2", "endpoint", "https://abc.r2.cloudflarestorage.com", "region", "auto"), ""},
 		{"r2 wrong region", base("provider", "cloudflare-r2", "endpoint", "abc.r2.cloudflarestorage.com", "region", "us-east-1"), "must be one of auto"},
 		{"hetzner region not in list", base("provider", "hetzner", "endpoint", "fsn1.your-objectstorage.com", "region", "ash1"), "must be one of"},
-		{"minio any endpoint", base("provider", "minio", "endpoint", "http://nas.lan:9000", "bucket", "Anything_Goes"), ""},
+		{"minio any host", base("provider", "minio", "endpoint", "http://nas.lan:9000", "bucket", "backups"), ""},
+		{"minio bucket checked", base("provider", "minio", "endpoint", "http://nas.lan:9000", "bucket", "Bad_Bucket"), "not a valid bucket name for MinIO"},
+		{"garage bucket checked", base("provider", "garage", "endpoint", "garage:3900", "bucket", "Bad_Bucket"), "not a valid bucket name for Garage"},
+		{"ceph IP-shaped bucket", base("provider", "ceph", "endpoint", "rgw.example.com", "bucket", "192.168.1.10"), "not a valid bucket name for Ceph RGW"},
+		{"seaweedfs endpoint checked", base("provider", "seaweedfs", "endpoint", "not a url"), "config.endpoint must be a host name"},
+		{"other endpoint checked", base("provider", "other", "endpoint", "not a url"), "config.endpoint must be a host name"},
+		{"other bucket checked", base("provider", "other", "bucket", "Bad_Bucket"), "not a valid bucket name for Other S3-compatible"},
+		{"legacy endpoint checked", base("endpoint", "https://s3.example.com/some/path"), "config.endpoint must be a host name"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -210,7 +210,7 @@ func TestDestinationHandler_Create(t *testing.T) {
 	t.Run("accepts all valid destination types", func(t *testing.T) {
 		valid := map[string][2]string{ // type -> config, credentials
 			"local":  {`{"path":"/backups"}`, ``},
-			"s3":     {`{"bucket":"b","endpoint":"s3.example.com"}`, `{"access_key":"a","secret_key":"s"}`},
+			"s3":     {`{"bucket":"backups","endpoint":"s3.example.com"}`, `{"access_key":"a","secret_key":"s"}`},
 			"sftp":   {`{"host":"h","user":"u","path":"/p","port":"22"}`, `{"password":"p"}`},
 			"rest":   {`{"url":"https://rest.example.com/repo"}`, ``},
 			"rclone": {`{"remote":"myremote","path":"bucket"}`, ``},
@@ -233,8 +233,8 @@ func TestDestinationHandler_Create(t *testing.T) {
 		e := newTestEnv(t)
 		for _, body := range []map[string]string{
 			{"type": "local", "config": `{}`},
-			{"type": "s3", "config": `{"bucket":"b"}`, "credentials": `{"access_key":"a","secret_key":"s"}`},
-			{"type": "s3", "config": `{"bucket":"b","endpoint":"e"}`, "credentials": `{"access_key":"a"}`},
+			{"type": "s3", "config": `{"bucket":"backups"}`, "credentials": `{"access_key":"a","secret_key":"s"}`},
+			{"type": "s3", "config": `{"bucket":"backups","endpoint":"e"}`, "credentials": `{"access_key":"a"}`},
 			{"type": "sftp", "config": `{"host":"h","user":"u","path":"/p","port":"ssh"}`},
 			{"type": "rest", "config": `{"url":"file:///etc"}`},
 		} {
@@ -242,6 +242,31 @@ func TestDestinationHandler_Create(t *testing.T) {
 			resp := e.post(t, "/api/v1/destinations", e.adminToken(t), body)
 			assertStatus(t, resp, http.StatusBadRequest)
 		}
+	})
+
+	// Self-hosted presets and Other S3-compatible have no endpoint shapes,
+	// but the endpoint must still be a host[:port] or URL and the bucket a
+	// valid S3 bucket name.
+	t.Run("checks the endpoint and bucket of self-hosted and other S3", func(t *testing.T) {
+		e := newTestEnv(t)
+		for _, provider := range []string{"minio", "garage", "ceph", "seaweedfs", "other"} {
+			for _, cfg := range []string{
+				`{"provider":"` + provider + `","bucket":"backups","endpoint":"not a url"}`,
+				`{"provider":"` + provider + `","bucket":"Bad_Bucket","endpoint":"https://s3.example.com:9000"}`,
+			} {
+				resp := e.post(t, "/api/v1/destinations", e.adminToken(t), map[string]string{
+					"name": "s3-" + provider, "type": "s3", "config": cfg,
+					"credentials": `{"access_key":"a","secret_key":"s"}`,
+				})
+				assertStatus(t, resp, http.StatusBadRequest)
+			}
+		}
+		resp := e.post(t, "/api/v1/destinations", e.adminToken(t), map[string]string{
+			"name": "s3-minio-ok", "type": "s3",
+			"config":      `{"provider":"minio","bucket":"backups","endpoint":"http://10.0.0.5:9000"}`,
+			"credentials": `{"access_key":"a","secret_key":"s"}`,
+		})
+		assertStatus(t, resp, http.StatusCreated)
 	})
 
 	// rclone credentials used to be passed verbatim as env vars to restic on

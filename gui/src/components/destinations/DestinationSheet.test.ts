@@ -187,8 +187,23 @@ describe('DestinationSheet', () => {
 
       await wrapper.find('#s3-endpoint').setValue('s3.example.com')
       await submitForm(wrapper)
-      expect(wrapper.text()).toContain('This is not a Backblaze B2 endpoint (s3.<region>.backblazeb2.com)')
+      expect(wrapper.text()).toContain('This endpoint does not match Backblaze B2 (s3.<region>.backblazeb2.com)')
       expect(savedBody()).toBeUndefined()
+    })
+
+    it.each(['minio', 'garage', 'ceph', 'seaweedfs', 'other'])('checks the endpoint and bucket of %s', async (provider) => {
+      const wrapper = await newS3(provider)
+      await wrapper.find('#s3-bucket').setValue('Bad_Bucket')
+      await wrapper.find('#s3-endpoint').setValue('not a url')
+      await submitForm(wrapper)
+      expect(wrapper.text()).toContain('Enter a host name or address with an optional port')
+      expect(wrapper.text()).toMatch(/Use 3 to 63 (lowercase )?letters, digits, dots and hyphens/)
+      expect(savedBody()).toBeUndefined()
+
+      await wrapper.find('#s3-bucket').setValue('backups')
+      await wrapper.find('#s3-endpoint').setValue('https://s3.example.com:9000')
+      await submitForm(wrapper)
+      expect(JSON.parse(String(savedBody()?.config))).toMatchObject({ provider, bucket: 'backups', endpoint: 'https://s3.example.com:9000' })
     })
 
     it('builds the endpoint from a region picked from a fixed list', async () => {
