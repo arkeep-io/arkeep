@@ -80,6 +80,10 @@ type Destination struct {
 	// emptied bucket — fails with ErrRepositoryNotFound instead of being
 	// replaced by an empty one.
 	MustExist bool
+	// Limits caps restic's transfer rates for this run (--limit-upload and
+	// --limit-download). A direction left at 0 takes the agent default, see
+	// Wrapper.SetDefaultLimits.
+	Limits Limits
 }
 
 // ErrRepositoryNotFound is returned when a repository that must exist is
@@ -300,6 +304,10 @@ type Wrapper struct {
 	// repository's index again after each image update (#455). Empty means
 	// restic's own default. Applied in buildCmd.
 	cacheDir string
+
+	// defaultLimits are the agent-wide transfer rate limits, see
+	// SetDefaultLimits. Applied in buildCmd.
+	defaultLimits Limits
 
 	// knownHostsDir is a private (0700) directory, created on first use, that
 	// holds the known_hosts files of SFTP destinations with a pinned host key.
@@ -1519,7 +1527,16 @@ func killAndWait(cmd *exec.Cmd) {
 // It sets RESTIC_REPOSITORY, RESTIC_PASSWORD, and any backend-specific
 // environment variables from dest.Env. For rclone destinations it also
 // points restic at the embedded rclone binary via the "rclone.program" option.
+// The transfer rate limits of dest (see limitsFor) are passed as restic's
+// global --limit-upload and --limit-download flags.
 func (w *Wrapper) buildCmd(ctx context.Context, dest Destination, args []string) *exec.Cmd {
+	// Global flags go before the subcommand. Every restic command accepts
+	// them, so they apply to backups, restores, checks, prunes and the rest
+	// alike, whatever the backend.
+	if limits := w.limitsFor(dest).args(); len(limits) > 0 {
+		args = append(limits, args...)
+	}
+
 	// For rclone-backed destinations, tell restic where the embedded rclone
 	// binary lives. restic does NOT read any RCLONE_BINARY env var: the only
 	// way to override the rclone path is the rclone backend's "program" option,
