@@ -783,6 +783,15 @@ const zhCN: MessageSchema = {
     excludePatterns: '排除规则',
     excludeHelp:
       '每行一个规则。将作为 --exclude 传给 restic。支持 glob 语法（例如 *.log、**/.cache）。以 # 开头的行会被忽略。',
+    excludeIfPresent: '排除包含以下文件的目录',
+    excludeIfPresentHelp:
+      '每行一个文件名（例如 .nobackup）：包含此类文件的目录会被跳过。在文件名后添加 :文本，则仅在文件以该文本开头时跳过。将作为 --exclude-if-present 传给 restic。以 # 开头的行会被忽略。',
+    excludeCaches: '排除缓存目录',
+    excludeCachesHelp:
+      '跳过带有 CACHEDIR.TAG 文件标记的缓存目录（浏览器、构建工具和包管理器会创建此类文件）。将作为 --exclude-caches 传给 restic。',
+    oneFileSystem: '仅限单一文件系统',
+    oneFileSystemHelp:
+      '不进入挂载在备份源下的其他文件系统，例如网络共享或移动磁盘。将作为 --one-file-system 传给 restic。Windows 不支持此选项，将被忽略。',
     resumeInterrupted: '恢复中断的备份',
     resumeHelp:
       '如果代理在备份过程中断开（例如笔记本休眠或断电），在代理重新连接后立即重试，而不是等到下一个计划时间。Restic 会保留已上传的内容，因此重试只传输缺失部分。',
@@ -831,6 +840,7 @@ const zhCN: MessageSchema = {
       httpUrl: '必须是 http(s) URL',
       volumeRequired: '请至少选择一个卷或输入其名称',
       repositoryPasswordMin: '仓库密码长度至少为 {min} 个字符',
+      excludeIfPresentName: '每行在“:”之前需要有文件名',
     },
   },
   destinationSheet: {
