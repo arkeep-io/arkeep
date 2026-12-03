@@ -22,7 +22,6 @@ import {
     AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 import { Alert, AlertDescription } from '@/components/ui/alert'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import {
@@ -41,7 +40,8 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import RefreshButton from '@/components/shared/RefreshButton.vue'
 import { useLiveRefresh, type FetchOptions } from '@/composables/useLiveRefresh'
 import { api, apiErrorMessage } from '@/services/api'
-import { statusLabel as jobStatusLabel } from '@/lib/jobUtils'
+import { jobBadge } from '@/lib/jobUtils'
+import StatusBadge from '@/components/shared/StatusBadge.vue'
 import type { Policy, Job, ApiResponse } from '@/types'
 import PolicySheet from '@/components/policies/PolicySheet.vue'
 import { scheduleLabel } from '@/lib/cron'
@@ -190,15 +190,6 @@ const parsedSources = computed(() => {
 function formatDate(date: string | null | undefined): string {
     if (!date) return '—'
     return new Date(date).toLocaleString(locale.value)
-}
-
-function jobStatusVariant(status: string): 'default' | 'secondary' | 'outline' | 'destructive' {
-    switch (status) {
-        case 'succeeded': return 'default'
-        case 'running': return 'outline'
-        case 'failed': return 'destructive'
-        default: return 'secondary'
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -417,9 +408,7 @@ useLiveRefresh((c) => c.type === 'policies' && (c.id === policyId || c.id === ''
                             <TableRow v-for="job in jobs" :key="job.id" class="cursor-pointer"
                                 @click="router.push(`/jobs/${job.id}`)">
                                 <TableCell>
-                                    <Badge :variant="jobStatusVariant(job.status)">
-                                        {{ jobStatusLabel(job.status) }}
-                                    </Badge>
+                                    <StatusBadge v-bind="jobBadge(job.status)" />
                                 </TableCell>
                                 <TableCell class="text-sm text-muted-foreground">
                                     {{ formatDate(job.started_at) }}

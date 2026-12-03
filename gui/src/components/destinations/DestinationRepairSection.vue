@@ -20,7 +20,6 @@ import {
     AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 import { Alert, AlertDescription } from '@/components/ui/alert'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Field, FieldError, FieldLabel } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
@@ -35,8 +34,9 @@ import {
 import { AlertTriangle, Loader2, Play, Wrench } from '@lucide/vue'
 import { api, apiErrorMessage } from '@/services/api'
 import type { ApiResponse, Destination, Job, RepairAction, RepairParams, RepairRequest, RepairResponse } from '@/types'
-import { formatDate, statusClass, statusLabel, statusVariant } from '@/lib/jobUtils'
+import { jobBadge, formatDate } from '@/lib/jobUtils'
 import MaintenanceBadge from '@/components/destinations/MaintenanceBadge.vue'
+import StatusBadge from '@/components/shared/StatusBadge.vue'
 import {
     actionInfo,
     buildRequest,
@@ -360,9 +360,7 @@ function selectAction(value: unknown) {
 
             <div v-if="lastJob" class="flex items-center gap-2 text-sm" data-testid="repair-job">
                 <span class="text-xs text-muted-foreground">{{ lastJob.preview ? t('repair.preview') : t('repair.repairLabel') }}:</span>
-                <Badge :variant="statusVariant(lastJob.status)" :class="statusClass(lastJob.status)">
-                    {{ statusLabel(lastJob.status) }}
-                </Badge>
+                <StatusBadge v-bind="jobBadge(lastJob.status)" />
                 <RouterLink :to="{ name: 'job-detail', params: { id: lastJob.id } }"
                     class="text-xs underline underline-offset-4 text-muted-foreground hover:text-foreground">
                     {{ isTerminal(lastJob.status) ? t('repair.viewOutput') : t('repair.followLive') }}

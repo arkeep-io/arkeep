@@ -11,8 +11,7 @@ const { t } = useI18n()
 </script>
 
 <template>
-    <Badge v-if="enabled" variant="outline" data-testid="enabled-badge"
-        class="bg-green-500/10 text-green-700 dark:text-green-400 border-green-500/20">
+    <Badge v-if="enabled" variant="healthy" data-testid="enabled-badge">
         {{ t('common.enabled') }}
     </Badge>
     <Badge v-else variant="secondary" data-testid="disabled-badge">

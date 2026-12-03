@@ -441,7 +441,7 @@ async function confirmDelete() {
                         </Button>
                         <p class="text-xs text-muted-foreground">{{ t('notificationProviders.testNote') }}</p>
                         <p v-if="testResult" data-testid="provider-test-result" class="text-xs"
-                            :class="testResult.ok ? 'text-emerald-600 dark:text-emerald-400' : 'text-destructive'">
+                            :class="testResult.ok ? 'text-status-healthy' : 'text-destructive'">
                             {{ testResult.message }}
                         </p>
                     </div>

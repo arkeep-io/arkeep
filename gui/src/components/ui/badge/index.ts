@@ -16,6 +16,13 @@ export const badgeVariants = cva(
          "border-transparent bg-destructive text-white [a&]:hover:bg-destructive/90 focus-visible:ring-destructive/20 dark:focus-visible:ring-destructive/40 dark:bg-destructive/60",
         outline:
           "text-foreground [a&]:hover:bg-accent [a&]:hover:text-accent-foreground",
+        // Status variants (src/lib/status.ts): soft fill, tinted border, readable text.
+        healthy: "border-status-healthy/25 bg-status-healthy-soft text-status-healthy",
+        warning: "border-status-warning/25 bg-status-warning-soft text-status-warning",
+        failing: "border-status-failing/25 bg-status-failing-soft text-status-failing",
+        stale: "border-status-stale/25 bg-status-stale-soft text-status-stale",
+        running: "border-status-running/25 bg-status-running-soft text-status-running",
+        idle: "border-status-idle/25 bg-status-idle-soft text-status-idle",
       },
     },
     defaultVariants: {

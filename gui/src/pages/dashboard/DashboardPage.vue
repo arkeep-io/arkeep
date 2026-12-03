@@ -29,7 +29,8 @@ import {
     componentToString,
     type ChartConfig,
 } from '@/components/ui/chart'
-import { statusVariant, statusClass, statusLabel, statusIcon, formatDate, jobTypeLabel } from '@/lib/jobUtils'
+import { jobBadge, formatDate, jobTypeLabel } from '@/lib/jobUtils'
+import StatusBadge from '@/components/shared/StatusBadge.vue'
 import LiveDuration from '@/components/shared/LiveDuration.vue'
 
 // ---------------------------------------------------------------------------
@@ -292,12 +293,12 @@ useLiveRefresh(['jobs', 'agents', 'policies', 'destinations', 'snapshots'], fetc
                     <template v-else>
                         <p class="text-3xl font-bold tracking-tight">{{ data?.jobs_today_total }}</p>
                         <p class="mt-1 flex items-center gap-2 text-xs text-muted-foreground flex-wrap">
-                            <span class="inline-flex items-center gap-1 text-green-600 dark:text-green-400 font-medium">
+                            <span class="inline-flex items-center gap-1 text-status-healthy font-medium">
                                 <CheckCircle class="w-3 h-3 shrink-0" />
                                 {{ t('dashboard.succeeded', { n: data?.jobs_today_succeeded }) }}
                             </span>
                             <span class="inline-flex items-center gap-1 font-medium"
-                                :class="(data?.jobs_today_failed ?? 0) > 0 ? 'text-red-600 dark:text-red-400' : 'text-muted-foreground'">
+                                :class="(data?.jobs_today_failed ?? 0) > 0 ? 'text-status-failing' : 'text-muted-foreground'">
                                 <XCircle class="w-3 h-3 shrink-0" />
                                 {{ t('dashboard.failed', { n: data?.jobs_today_failed }) }}
                             </span>
@@ -446,11 +447,7 @@ useLiveRefresh(['jobs', 'agents', 'policies', 'destinations', 'snapshots'], fetc
                                 </TableCell>
                                 <TableCell class="text-muted-foreground">{{ job.agent_name }}</TableCell>
                                 <TableCell>
-                                    <Badge :variant="statusVariant(job.status)" class="gap-1" :class="statusClass(job.status)">
-                                        <component :is="statusIcon(job.status)" class="w-3 h-3"
-                                            :class="{ 'animate-spin': job.status === 'running' }" />
-                                        {{ statusLabel(job.status) }}
-                                    </Badge>
+                                    <StatusBadge v-bind="jobBadge(job.status)" />
                                 </TableCell>
                                 <TableCell class="text-sm text-muted-foreground">
                                     {{ formatDate(job.started_at) }}
