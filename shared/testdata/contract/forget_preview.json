@@ -1,0 +1,25 @@
+{
+  "type": "s3",
+  "repo_url": "s3:https://s3.example.com/bucket/repo",
+  "repo_password": "repo-secret",
+  "env": {
+    "AWS_ACCESS_KEY_ID": "key"
+  },
+  "retention": {
+    "last": 1,
+    "hourly": 2,
+    "daily": 7,
+    "weekly": 4,
+    "monthly": 6,
+    "yearly": 1
+  },
+  "repository": {
+    "group_by": "host,paths",
+    "hosts": [
+      "helios"
+    ],
+    "tags": [
+      "legacy"
+    ]
+  }
+}

@@ -98,6 +98,14 @@ service AgentService {
   // calls this RPC when the listing succeeded, so the server can never mistake
   // "could not list" for "the repository is empty".
   rpc ReportSnapshotReconcile(SnapshotReconcileReport) returns (SnapshotReconcileResponse);
+
+  // ReportForgetPreview is called by the agent in response to a
+  // JOB_TYPE_FORGET_PREVIEW assignment. The agent runs
+  // `restic forget --dry-run --no-lock --json` over the destination's
+  // repository and returns what the repository-wide retention pass would keep
+  // and remove. The server correlates the response to the waiting REST request
+  // via the correlation_id.
+  rpc ReportForgetPreview(ForgetPreviewReport) returns (ForgetPreviewResponse);
 }
 
 // ─── Register ────────────────────────────────────────────────────────────────
@@ -141,6 +149,12 @@ message AgentCapabilities {
   // 0.16 or later) and the agent handles JOB_TYPE_REPAIR. The server refuses a
   // repair on a maintenance agent that does not report it.
   bool repair = 4;
+  // repository_retention is true when the agent runs the repository-wide
+  // retention pass of a sweep (the "repository" field of a JOB_TYPE_FORGET
+  // payload) and handles JOB_TYPE_FORGET_PREVIEW. The server refuses the
+  // repository retention scope on a maintenance agent that does not report
+  // it: an older agent would ignore the field and skip the pass.
+  bool repository_retention = 5;
 }
 
 // RegisterResponse contains the identity the server assigns to this agent.
@@ -256,6 +270,11 @@ enum JobType {
   // maintenance agent while the destination is in maintenance. An agent that
   // does not know this type rejects it as unsupported.
   JOB_TYPE_REPAIR = 10;
+  // JOB_TYPE_FORGET_PREVIEW is a synthetic, non-persisted job type used to
+  // preview the repository-wide retention pass of a destination with
+  // `restic forget --dry-run --no-lock`, which changes nothing. The job_id
+  // carries a correlation_id; the agent responds via ReportForgetPreview.
+  JOB_TYPE_FORGET_PREVIEW = 11;
 }
 
 // ─── ReportJobStatus ─────────────────────────────────────────────────────────
@@ -590,4 +609,47 @@ message SnapshotReconcileReport {
 // the agent can surface the cleanup in the job log the user reads in the GUI.
 message SnapshotReconcileResponse {
   int64 deleted = 1;
+}
+// ─── ReportForgetPreview ─────────────────────────────────────────────────────
+
+// ForgetPreviewGroup is one group of snapshots restic applied the keep rules
+// to, as `restic forget --group-by` formed it. host, paths and tags are empty
+// when the grouping does not include them.
+message ForgetPreviewGroup {
+  string host                             = 1;
+  repeated string paths                   = 2;
+  repeated string tags                    = 3;
+  // keep_count and remove_count count the snapshots of the group restic
+  // would keep and remove.
+  int64 keep_count                        = 4;
+  int64 remove_count                      = 5;
+  // remove lists the snapshots that would be removed, oldest first. It can
+  // hold fewer than remove_count entries: see ForgetPreviewReport.truncated.
+  repeated ImportedSnapshotInfo remove    = 6;
+  // remove_policy_count is how many of the snapshots to remove carry an
+  // Arkeep "policy:" tag, i.e. were made by a policy rather than imported.
+  int64 remove_policy_count               = 7;
+}
+
+// ForgetPreviewReport is sent by the agent in response to a
+// JOB_TYPE_FORGET_PREVIEW assignment.
+message ForgetPreviewReport {
+  // agent_id identifies the reporting agent.
+  string agent_id                  = 1;
+  // correlation_id echoes the job_id from the JobAssignment.
+  string correlation_id            = 2;
+  // groups are the groups restic formed, in restic's order.
+  repeated ForgetPreviewGroup groups = 3;
+  // truncated is set when the agent listed fewer snapshots to remove than
+  // the groups' remove_count add up to, to keep the report bounded. The
+  // counts are always complete.
+  bool truncated                   = 4;
+  // error is set when the preview failed (wrong password, repository not
+  // found, invalid settings). An empty string means success.
+  string error                     = 5;
+}
+
+// ForgetPreviewResponse acknowledges receipt of the forget preview report.
+message ForgetPreviewResponse {
+  bool ok = 1;
 }

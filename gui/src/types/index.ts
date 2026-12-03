@@ -186,6 +186,19 @@ export interface Destination {
   // configuration to inherit unambiguously. Cleared once an admin explicitly
   // saves retention config for this destination.
   retention_needs_review: boolean
+  // Retention scope (issue #559): 'policies' sweeps only the snapshots of
+  // the attached policies; 'repository' also sweeps every other snapshot of
+  // the repository (imported ones, those of detached policies) in one more
+  // pass, grouped by retention_group_by and narrowed by retention_hosts and
+  // retention_tags (empty for every snapshot). Changed through
+  // PUT /destinations/{id}/retention-scope only.
+  retention_scope: RetentionScope
+  retention_group_by: RetentionGroupBy
+  retention_hosts: string[]
+  retention_tags: string[]
+  // repository_retention_available: the maintenance agent runs the
+  // repository-wide pass and its preview.
+  repository_retention_available: boolean
 
   // Integrity check (issue #307) — restic check on its own schedule, run by
   // retention_agent_id, the destination's maintenance agent.
@@ -212,6 +225,55 @@ export interface Destination {
   maintenance: DestinationMaintenance | null
   // repair_available: the maintenance agent reported that it can run repairs.
   repair_available: boolean
+}
+
+export type RetentionScope = 'policies' | 'repository'
+export type RetentionGroupBy = 'host,paths,tags' | 'host,paths'
+
+// Body of PUT /destinations/{id}/retention-scope and, without scope and
+// confirm, of POST /destinations/{id}/retention-scope/preview. confirm: the
+// destination's name, required to switch to the repository scope.
+export interface RetentionScopeRequest {
+  scope?: RetentionScope
+  group_by?: RetentionGroupBy
+  hosts?: string[]
+  tags?: string[]
+  confirm?: string
+}
+
+// One snapshot the repository-wide pass would remove. policy_snapshot: an
+// Arkeep policy made it (it carries a "policy:" tag).
+export interface RetentionPreviewSnapshot {
+  id: string
+  time: string
+  hostname: string
+  paths: string[]
+  tags: string[]
+  policy_snapshot: boolean
+}
+
+// One group restic applies the keep rules to.
+export interface RetentionPreviewGroup {
+  host: string
+  paths: string[]
+  tags: string[]
+  keep_count: number
+  remove_count: number
+  remove_policy_count: number
+  remove: RetentionPreviewSnapshot[]
+}
+
+// What the repository-wide pass would do now. The counts are complete;
+// truncated: the agent listed only part of the snapshots to remove.
+export interface RetentionPreview {
+  group_by: RetentionGroupBy
+  hosts: string[]
+  tags: string[]
+  keep_count: number
+  remove_count: number
+  remove_policy_count: number
+  truncated: boolean
+  groups: RetentionPreviewGroup[]
 }
 
 export interface DestinationMaintenance {

@@ -48,6 +48,8 @@ import { lockExplanation, lockLabel } from '@/lib/destinationLocks'
 import { scheduleLabel } from '@/lib/cron'
 import DestinationSheet from '@/components/destinations/DestinationSheet.vue'
 import DestinationRepairSection from '@/components/destinations/DestinationRepairSection.vue'
+import DestinationRetentionScopeSection from '@/components/destinations/DestinationRetentionScopeSection.vue'
+import { describeScope } from '@/lib/retentionScope'
 
 defineOptions({ inheritAttrs: false })
 
@@ -446,12 +448,18 @@ useLiveRefresh((c) => c.type === 'jobs' || (c.type === 'destinations' && (c.id =
                         <template #name><span class="font-medium text-foreground">{{ destination.retention_agent_name || '—' }}</span></template>
                     </i18n-t>
                 </p>
+                <p class="text-xs text-muted-foreground" data-testid="retention-scope-line">{{ describeScope(destination) }}</p>
             </template>
         </div>
         <div v-else-if="loading" class="border rounded-md p-4 flex flex-col gap-3">
             <Skeleton class="w-24 h-4" />
             <Skeleton class="w-full h-8" />
         </div>
+
+        <!-- ── Retention scope (issue #559) ────────────────────────────────── -->
+        <DestinationRetentionScopeSection
+            v-if="!loading && destination && authStore.isAdmin && destination.retention_enabled && !destination.append_only && !destination.retention_needs_review"
+            :destination="destination" @changed="onRepairChanged" />
 
         <!-- ── Integrity check (issue #307) ────────────────────────────────── -->
         <div v-if="!loading && destination" class="border rounded-md p-4 flex flex-col gap-3">

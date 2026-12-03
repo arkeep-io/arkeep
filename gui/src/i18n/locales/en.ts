@@ -195,6 +195,82 @@ const en = {
       },
     },
   },
+  retentionScope: {
+    title: 'Retention Scope',
+    badge: {
+      policies: 'Policy snapshots',
+      repository: 'Whole repository',
+    },
+    current: {
+      policies:
+        'Retention sweeps forget only the snapshots of the policies attached to this destination. Snapshots imported with the repository, and those of policies no longer attached, are never removed.',
+      repository:
+        'Retention sweeps also forget the other snapshots of the repository, grouped by {groupBy}, with the same keep rules.',
+      hosts: 'Only hosts: {hosts}.',
+      tags: 'Only tags: {tags}.',
+    },
+    help:
+      'Bring imported and other snapshots under retention: after the policy snapshots, each sweep runs one more forget over the whole repository with this destination\'s keep rules. Run a preview first to see what it would remove.',
+    groupByLabel: 'Group snapshots by',
+    groupBy: {
+      hostPathsTags: {
+        label: 'Host, paths and tags',
+        description:
+          'Snapshots with different tags age out separately. Never removes a policy snapshot that the policy sweep keeps.',
+      },
+      hostPaths: {
+        label: 'Host and paths',
+        description:
+          'Imported history joins the timeline of a policy backing up the same paths on the same host, and ages out as new snapshots arrive. Two policies with the same host and paths are also merged.',
+      },
+    },
+    hosts: 'Hosts',
+    tags: 'Tags',
+    noFilter: 'Leave both empty to cover every snapshot of the repository.',
+    runPreview: 'Preview',
+    enableEllipsis: 'Enable…',
+    saveEllipsis: 'Save…',
+    backToPolicies: 'Back to policy snapshots only',
+    previewHint: 'Run a preview of these settings first.',
+    summary: 'Would remove {remove} snapshot(s) and keep {keep}, in {groups} group(s).',
+    summaryPolicy: '{n} of the snapshots to remove were made by an Arkeep policy.',
+    colHost: 'Host',
+    colPaths: 'Paths',
+    colTags: 'Tags',
+    colKeep: 'Keep',
+    colRemove: 'Remove',
+    toRemove: 'Snapshots to remove, oldest first',
+    policySnapshot: 'Policy',
+    more: 'and {n} more',
+    previewFailed: 'The preview failed',
+    saveFailed: 'Failed to change the retention scope',
+    blocked: {
+      noAgent: 'Assign a maintenance agent to this destination first.',
+      agentUnsupported: 'The maintenance agent {name} does not support repository-wide retention. Update it first.',
+    },
+    confirm: {
+      title: 'Let retention forget snapshots of the whole repository?',
+      body:
+        'From the next sweep on, {remove} snapshot(s) of the preview will be removed for good, and later snapshots will age out by the same rules. Imported snapshots cannot be imported again once forgotten.',
+      apply: 'Enable',
+    },
+    confirmNameBefore: 'Type ',
+    confirmNameAfter: ' to confirm',
+    confirmNameMismatch: 'Type the destination name exactly',
+    validation: {
+      tooMany: 'At most {limit} {what} filters',
+      invalid: 'Invalid {what} "{value}": {rule}',
+      duplicate: 'Duplicate {what} "{value}"',
+      what: {
+        host: 'host',
+        tag: 'tag',
+      },
+      rule: {
+        host: "letters, digits, '.', '_' and '-', starting with a letter or digit",
+        tag: "letters, digits and '.', '_', ':', {'@'}, '+', '=', '-', starting with a letter or digit",
+      },
+    },
+  },
   cron: {
     every: 'Every {duration}',
     zoneSuffix: ' ({zone})',
