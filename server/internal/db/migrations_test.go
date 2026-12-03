@@ -880,6 +880,83 @@ func TestSQLiteMigration_SnapshotSummary(t *testing.T) {
 	}
 }
 
+// TestSQLiteMigration_APITokenScopes checks that 000053 adds the API token
+// columns to the audit log, empty for the entries already there, keeps
+// existing tokens read-only, and that its down migration drops the columns
+// and the tokens with a scope the previous version does not know.
+func TestSQLiteMigration_APITokenScopes(t *testing.T) {
+	if err := InitEncryption(bytes.Repeat([]byte("k"), 32)); err != nil {
+		t.Fatalf("InitEncryption: %v", err)
+	}
+	gdb, err := New(Config{
+		Driver:   "sqlite",
+		DSN:      "file:" + t.TempDir() + "/scopes.db",
+		Logger:   zap.NewNop(),
+		LogLevel: gormlogger.Silent,
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	sqlDB, err := gdb.DB()
+	if err != nil {
+		t.Fatalf("sql.DB: %v", err)
+	}
+
+	user := &User{Email: "admin@example.com", DisplayName: "A", Role: "admin", IsActive: true}
+	if err := gdb.Create(user).Error; err != nil {
+		t.Fatalf("create user: %v", err)
+	}
+	for _, scope := range []string{"read", "write"} {
+		if err := gdb.Create(&APIToken{UserID: user.ID, Name: scope, TokenHash: scope, Hint: "ark_" + scope, Scope: scope}).Error; err != nil {
+			t.Fatalf("create %s token: %v", scope, err)
+		}
+	}
+
+	m := newSQLiteMigrator(t, sqlDB)
+	if err := m.Migrate(48); err != nil {
+		t.Fatalf("down 000053: %v", err)
+	}
+	for _, c := range []string{"api_token_id", "api_token_name"} {
+		if gdb.Migrator().HasColumn(&AuditLog{}, c) {
+			t.Errorf("down migration kept audit_log.%s", c)
+		}
+	}
+	var scopes []string
+	if err := gdb.Model(&APIToken{}).Order("scope").Pluck("scope", &scopes).Error; err != nil {
+		t.Fatalf("list tokens: %v", err)
+	}
+	if len(scopes) != 1 || scopes[0] != "read" {
+		t.Errorf("tokens after down = %v, want the read token only", scopes)
+	}
+
+	entry := &AuditLog{CreatedAt: time.Now(), UserID: user.ID, UserEmail: user.Email, Action: "policy.update"}
+	if err := gdb.Omit("APITokenID", "APITokenName").Create(entry).Error; err != nil {
+		t.Fatalf("create audit entry: %v", err)
+	}
+	if err := gdb.Exec("INSERT INTO api_tokens (id, user_id, name, token_hash, hint) VALUES (?, ?, 'old', 'old', 'ark_old')",
+		uuid.NewString(), user.ID.String()).Error; err != nil {
+		t.Fatalf("create token without a scope: %v", err)
+	}
+
+	if err := m.Up(); err != nil {
+		t.Fatalf("Up: %v", err)
+	}
+	var got AuditLog
+	if err := gdb.First(&got, "id = ?", entry.ID).Error; err != nil {
+		t.Fatalf("load audit entry: %v", err)
+	}
+	if got.APITokenID != nil || got.APITokenName != "" {
+		t.Errorf("existing audit entry after Up: token %v %q, want none", got.APITokenID, got.APITokenName)
+	}
+	var old APIToken
+	if err := gdb.First(&old, "name = ?", "old").Error; err != nil {
+		t.Fatalf("load token: %v", err)
+	}
+	if old.Scope != "read" {
+		t.Errorf("token created without a scope: scope %q, want read", old.Scope)
+	}
+}
+
 // TestSQLitePragmasSurviveReconnect checks that foreign_keys and secure_delete
 // are on for every connection, not only the first: database/sql replaces a
 // connection whose query its context interrupted, and the replacement used to

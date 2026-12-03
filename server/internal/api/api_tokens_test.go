@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -312,14 +313,22 @@ func TestAPITokens_OtherUsers(t *testing.T) {
 	assertStatus(t, resp, http.StatusUnauthorized)
 }
 
-// createDBAPIToken stores an API token for userID and returns the raw token.
+// createDBAPIToken stores a read API token for userID and returns the raw
+// token.
 func createDBAPIToken(t *testing.T, deps *testDeps, userID uuid.UUID) string {
+	t.Helper()
+	return createDBAPITokenWithScope(t, deps, userID, auth.APITokenScopeRead)
+}
+
+// createDBAPITokenWithScope stores an API token with scope for userID, named
+// after its scope, and returns the raw token.
+func createDBAPITokenWithScope(t *testing.T, deps *testDeps, userID uuid.UUID, scope string) string {
 	t.Helper()
 	raw, hash, hint, err := auth.GenerateAPIToken()
 	if err != nil {
 		t.Fatal(err)
 	}
-	token := &db.APIToken{UserID: userID, Name: "x", TokenHash: hash, Hint: hint, Scope: auth.APITokenScopeRead}
+	token := &db.APIToken{UserID: userID, Name: scope, TokenHash: hash, Hint: hint, Scope: scope}
 	if err := deps.apiTokens.Create(context.Background(), token); err != nil {
 		t.Fatalf("create api token: %v", err)
 	}
@@ -414,4 +423,198 @@ func TestAPITokens_RevokedWhenAccountIsReset(t *testing.T) {
 		_ = resp.Body.Close()
 		assertStatus(t, resp, http.StatusOK)
 	})
+}
+
+// TestAPITokens_ScopeAtCreation: a token is read unless asked otherwise; an
+// admin can create every scope, a user only read; an unknown scope is refused.
+func TestAPITokens_ScopeAtCreation(t *testing.T) {
+	e := newTestEnv(t)
+	userID := createDBUser(t, e.deps, "reader@test.local", "user")
+	adminID := createDBUser(t, e.deps, "admin@test.local", "admin")
+
+	if got := createAPIToken(t, e, adminID, "admin", map[string]any{"name": "default"}).Scope; got != auth.APITokenScopeRead {
+		t.Errorf("default scope = %q, want read", got)
+	}
+	for _, scope := range []string{auth.APITokenScopeRead, auth.APITokenScopeOperate, auth.APITokenScopeWrite} {
+		if got := createAPIToken(t, e, adminID, "admin", map[string]any{"name": scope, "scope": scope}).Scope; got != scope {
+			t.Errorf("admin asked for %s, got %q", scope, got)
+		}
+	}
+
+	userSession := e.tokenForUser(t, userID, "user")
+	createAPIToken(t, e, userID, "user", map[string]any{"name": "ha", "scope": auth.APITokenScopeRead})
+	for _, scope := range []string{auth.APITokenScopeOperate, auth.APITokenScopeWrite} {
+		assertErrorCode(t, e.post(t, "/api/v1/users/me/api-tokens", userSession, map[string]any{"name": "x", "scope": scope}),
+			http.StatusForbidden, "api_token_scope_forbidden")
+	}
+	// The role is read from the database: a session minted with the admin
+	// role for a user who no longer is one does not get a write token.
+	assertErrorCode(t, e.post(t, "/api/v1/users/me/api-tokens", e.tokenForUser(t, userID, "admin"), map[string]any{"name": "x", "scope": "write"}),
+		http.StatusForbidden, "api_token_scope_forbidden")
+
+	for _, scope := range []string{"admin", "READ", "read write"} {
+		resp := e.post(t, "/api/v1/users/me/api-tokens", e.tokenForUser(t, adminID, "admin"), map[string]any{"name": "x", "scope": scope})
+		_ = resp.Body.Close()
+		assertStatus(t, resp, http.StatusUnprocessableEntity)
+	}
+
+	// The scope is in the audit entry of the creation.
+	entries, _, err := e.deps.audit.List(context.Background(), repositories.AuditFilter{Action: "api_token.create"}, repositories.ListOptions{Limit: 50})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var scopes []string
+	for _, entry := range entries {
+		var details map[string]any
+		_ = json.Unmarshal([]byte(entry.Details), &details)
+		scopes = append(scopes, details["scope"].(string))
+	}
+	if !slices.Contains(scopes, auth.APITokenScopeWrite) {
+		t.Errorf("scopes in the audit log = %v, want write among them", scopes)
+	}
+}
+
+// TestAPITokens_OperateAndWrite: an operate token starts and stops work but
+// changes no configuration; a write token changes it, and its changes are
+// audited with the token; neither manages accounts.
+func TestAPITokens_OperateAndWrite(t *testing.T) {
+	ctx := context.Background()
+	e := newTestEnv(t)
+	adminID := createDBUser(t, e.deps, "admin@test.local", "admin")
+	operate := createAPIToken(t, e, adminID, "admin", map[string]any{"name": "ci", "scope": "operate"})
+	write := createAPIToken(t, e, adminID, "admin", map[string]any{"name": "ansible", "scope": "write"})
+	agent := createDBAgent(t, e.deps, "web-1")
+
+	// Operate: cancel a job, read admin-only data, but no configuration.
+	job := createDBJobWith(t, e.deps, "backup", "pending")
+	resp := e.post(t, "/api/v1/jobs/"+job.ID.String()+"/cancel", operate.Token, nil)
+	_ = resp.Body.Close()
+	assertStatus(t, resp, http.StatusOK)
+	resp = e.get(t, "/api/v1/audit", operate.Token)
+	_ = resp.Body.Close()
+	assertStatus(t, resp, http.StatusOK)
+	assertErrorCode(t, e.patch(t, "/api/v1/agents/"+agent.ID.String(), operate.Token, map[string]any{"name": "x"}), http.StatusForbidden, "api_token_scope")
+	assertErrorCode(t, e.post(t, "/api/v1/policies", operate.Token, map[string]any{}), http.StatusForbidden, "api_token_scope")
+
+	// Write: change the configuration.
+	resp = e.patch(t, "/api/v1/agents/"+agent.ID.String(), write.Token, map[string]any{"name": "web-1-renamed"})
+	_ = resp.Body.Close()
+	assertStatus(t, resp, http.StatusOK)
+
+	// Neither manages accounts or credentials.
+	for _, token := range []string{operate.Token, write.Token} {
+		assertErrorCode(t, e.get(t, "/api/v1/users", token), http.StatusForbidden, "api_token_forbidden")
+		assertErrorCode(t, e.get(t, "/api/v1/settings/smtp", token), http.StatusForbidden, "api_token_forbidden")
+	}
+	assertErrorCode(t, e.post(t, "/api/v1/users", write.Token, map[string]any{"email": "new@test.local", "password": "a-long-password-1", "role": "admin"}),
+		http.StatusForbidden, "api_token_forbidden")
+	assertErrorCode(t, e.post(t, "/api/v1/users/me/api-tokens", write.Token, map[string]any{"name": "x"}), http.StatusForbidden, "api_token_forbidden")
+	assertErrorCode(t, e.patch(t, "/api/v1/users/me", write.Token, map[string]any{"display_name": "x"}), http.StatusForbidden, "api_token_forbidden")
+	assertErrorCode(t, e.post(t, "/api/v1/auth/2fa/setup", write.Token, nil), http.StatusForbidden, "api_token_forbidden")
+
+	// The handler's audit entry records the token; the cancel, which the
+	// handler does not audit, gets an api_token.request entry.
+	entries, _, err := e.deps.audit.List(ctx, repositories.AuditFilter{}, repositories.ListOptions{Limit: 50})
+	if err != nil {
+		t.Fatal(err)
+	}
+	byAction := map[string]db.AuditLog{}
+	for _, entry := range entries {
+		byAction[entry.Action] = entry
+	}
+	update, ok := byAction["agent.update"]
+	if !ok {
+		t.Fatalf("no agent.update entry in %v", byAction)
+	}
+	if update.APITokenID == nil || update.APITokenID.String() != write.ID || update.APITokenName != "ansible" {
+		t.Errorf("agent.update entry: token %v %q, want %s ansible", update.APITokenID, update.APITokenName, write.ID)
+	}
+	cancel, ok := byAction["api_token.request"]
+	if !ok {
+		t.Fatalf("no api_token.request entry in %v", byAction)
+	}
+	if cancel.APITokenID == nil || cancel.APITokenID.String() != operate.ID || cancel.APITokenName != "ci" {
+		t.Errorf("api_token.request entry: token %v %q, want %s ci", cancel.APITokenID, cancel.APITokenName, operate.ID)
+	}
+	if !strings.Contains(cancel.Details, `"route":"/api/v1/jobs/{id}/cancel"`) || !strings.Contains(cancel.Details, `"method":"POST"`) {
+		t.Errorf("api_token.request details = %s, want the method and the route", cancel.Details)
+	}
+	if n := countAudit(t, e, "api_token.request"); n != 1 {
+		t.Errorf("%d api_token.request entries, want 1: one per unaudited write that succeeded", n)
+	}
+
+	// The audit log filters by token.
+	resp = e.get(t, "/api/v1/audit?api_token_id="+write.ID, e.tokenForUser(t, adminID, "admin"))
+	var page struct {
+		Items []auditLogResponse `json:"items"`
+	}
+	decodeData(t, resp, &page)
+	if len(page.Items) != 1 || page.Items[0].Action != "agent.update" || page.Items[0].APITokenName != "ansible" ||
+		page.Items[0].APITokenID == nil || *page.Items[0].APITokenID != write.ID {
+		t.Errorf("audit filtered by the write token = %+v, want its agent.update entry", page.Items)
+	}
+	resp = e.get(t, "/api/v1/audit?api_token_id=nope", e.tokenForUser(t, adminID, "admin"))
+	_ = resp.Body.Close()
+	assertStatus(t, resp, http.StatusBadRequest)
+}
+
+// countAudit returns how many audit entries have action.
+func countAudit(t *testing.T, e *testEnv, action string) int64 {
+	t.Helper()
+	_, total, err := e.deps.audit.List(context.Background(), repositories.AuditFilter{Action: action}, repositories.ListOptions{Limit: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return total
+}
+
+// TestAPITokens_FailedWritesAreNotAudited: a write refused by its handler
+// changed nothing, and gets no api_token.request entry.
+func TestAPITokens_FailedWritesAreNotAudited(t *testing.T) {
+	e := newTestEnv(t)
+	adminID := createDBUser(t, e.deps, "admin@test.local", "admin")
+	token := createDBAPITokenWithScope(t, e.deps, adminID, auth.APITokenScopeOperate)
+	resp := e.post(t, "/api/v1/jobs/00000000-0000-0000-0000-000000000001/cancel", token, nil)
+	_ = resp.Body.Close()
+	assertStatus(t, resp, http.StatusNotFound)
+	if n := countAudit(t, e, "api_token.request"); n != 0 {
+		t.Errorf("%d api_token.request entries, want 0", n)
+	}
+}
+
+// TestAPITokens_DemotedOwner: a write token is capped by its owner's role at
+// each request, so it reads only once its owner is no longer an admin, and
+// writes again if the owner gets the role back.
+func TestAPITokens_DemotedOwner(t *testing.T) {
+	ctx := context.Background()
+	e := newTestEnv(t)
+	adminID := createDBUser(t, e.deps, "admin@test.local", "admin")
+	token := createDBAPITokenWithScope(t, e.deps, adminID, auth.APITokenScopeWrite)
+	agent := createDBAgent(t, e.deps, "web-1")
+
+	setRole := func(role string) {
+		t.Helper()
+		user, err := e.deps.users.GetByID(ctx, adminID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		user.Role = role
+		if err := e.deps.users.Update(ctx, user); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	setRole("user")
+	assertErrorCode(t, e.patch(t, "/api/v1/agents/"+agent.ID.String(), token, map[string]any{"name": "x"}), http.StatusForbidden, "api_token_read_only")
+	resp := e.get(t, "/api/v1/audit", token)
+	_ = resp.Body.Close()
+	assertStatus(t, resp, http.StatusForbidden)
+	resp = e.get(t, "/api/v1/agents", token)
+	_ = resp.Body.Close()
+	assertStatus(t, resp, http.StatusOK)
+
+	setRole("admin")
+	resp = e.patch(t, "/api/v1/agents/"+agent.ID.String(), token, map[string]any{"name": "x"})
+	_ = resp.Body.Close()
+	assertStatus(t, resp, http.StatusOK)
 }
