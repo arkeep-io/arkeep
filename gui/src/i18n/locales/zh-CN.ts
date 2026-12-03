@@ -784,7 +784,11 @@ const zhCN: MessageSchema = {
     checkStructure: '仅结构',
     checkFull: '全部数据',
     checkSubset: '每次检查 {percent}% 的数据',
+    checkRolling: '分 {parts} 次读取全部数据（下次为第 {next} 部分）',
     lastCheck: '上次检查：',
+    fullCoverage: '上次完整读取全部数据：',
+    fullCoverageNever: '尚未完成',
+    checkHistory: '最近的检查',
     passed: '通过',
     failed: '失败',
     viewJob: '查看任务',
@@ -1069,6 +1073,11 @@ const zhCN: MessageSchema = {
     checkFull: '读取全部数据',
     checkFullDescription: '读取并验证每个 pack 文件。更彻底，但每次运行都会下载整个仓库。',
     dataPercent: '每次运行读取的数据比例（%）',
+    checkRolling: '分多次读取全部数据',
+    checkRollingDescription:
+      '每次运行读取下一部分数据，因此每个周期内每个 pack 文件都会被读取一次。运行失败时，下次会重新读取同一部分。在其所属部分读取之后写入的 pack（新的备份、清理）会在下一个周期读取。',
+    rollingParts: '完整读取所需的运行次数',
+    rollingPartsHelp: '2 到 256 之间。每天检查一次时，30 表示大约每月读取一次全部数据。修改后将开始新的周期。',
     maintenanceAgent: '维护代理',
     maintenanceAgentHelp: '由哪个已连接的代理为此目标存储运行保留清理和完整性检查。该代理必须能访问仓库。',
     maintenanceCredentials: '维护凭据',
@@ -1426,6 +1435,13 @@ const zhCN: MessageSchema = {
     noLogs: '此任务没有记录日志。',
     loadFailed: '加载任务失败。',
     cancelFailed: '取消任务失败。',
+  },
+  // How much data an integrity check job read (its params).
+  checkParams: {
+    structure: '仅结构',
+    subset: '{percent}% 的数据',
+    full: '全部数据',
+    rolling: '数据的第 {part} 部分（共 {parts} 部分）',
   },
   users: {
     title: '用户',

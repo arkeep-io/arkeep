@@ -813,7 +813,11 @@ const en = {
     checkStructure: 'Structure only',
     checkFull: 'All data',
     checkSubset: '{percent}% of the data per run',
+    checkRolling: 'All data over {parts} runs (part {next} next)',
     lastCheck: 'Last check:',
+    fullCoverage: 'All data last read:',
+    fullCoverageNever: 'Not yet',
+    checkHistory: 'Recent checks',
     passed: 'Passed',
     failed: 'Failed',
     viewJob: 'View job',
@@ -1103,6 +1107,11 @@ const en = {
     checkFullDescription:
       'Reads and verifies every pack file. Thorough, but downloads the whole repository on every run.',
     dataPercent: 'Data to Read per Run (%)',
+    checkRolling: 'Read all data over several runs',
+    checkRollingDescription:
+      'Reads the next part of the data on every run, so every pack file is read once per cycle. A failed run reads the same part again. Packs written after their part was read (new backups, a prune) are read in the next cycle.',
+    rollingParts: 'Runs per Full Read',
+    rollingPartsHelp: 'Between 2 and 256. With a daily check, 30 reads all data about once a month. Changing it starts a new cycle.',
     maintenanceAgent: 'Maintenance Agent',
     maintenanceAgentHelp:
       'Which connected agent runs retention sweeps and integrity checks for this destination. It must be able to reach the repository.',
@@ -1474,6 +1483,13 @@ const en = {
     noLogs: 'No log entries recorded for this job.',
     loadFailed: 'Failed to load job.',
     cancelFailed: 'Failed to cancel job.',
+  },
+  // How much data an integrity check job read (its params).
+  checkParams: {
+    structure: 'Structure only',
+    subset: '{percent}% of the data',
+    full: 'All data',
+    rolling: 'Part {part} of {parts} of the data',
   },
   users: {
     title: 'Users',

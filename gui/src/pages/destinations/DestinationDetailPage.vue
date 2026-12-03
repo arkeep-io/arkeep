@@ -42,7 +42,8 @@ import RefreshButton from '@/components/shared/RefreshButton.vue'
 import { useLiveRefresh, type FetchOptions } from '@/composables/useLiveRefresh'
 import { api, apiErrorMessage } from '@/services/api'
 import type { Destination, Job, ApiResponse, SyncDestinationResponse } from '@/types'
-import { statusVariant, statusClass, statusLabel, jobTypeLabel, formatDate, formatBytes } from '@/lib/jobUtils'
+import { statusVariant, statusClass, statusLabel, jobTypeLabel, formatDate, formatBytes, formatDuration } from '@/lib/jobUtils'
+import { checkParamsLabel } from '@/lib/check'
 import { summariseSync } from '@/lib/syncSummary'
 import { lockExplanation, lockLabel } from '@/lib/destinationLocks'
 import { scheduleLabel } from '@/lib/cron'
@@ -80,6 +81,8 @@ const error = ref<string | null>(null)
 interface JobListResponse { items: Job[]; total: number }
 
 const jobs = ref<Job[]>([])
+// checkJobs: the latest integrity checks of this destination, newest first.
+const checkJobs = ref<Job[]>([])
 const jobsLoading = ref(true)
 
 // ---------------------------------------------------------------------------
@@ -132,13 +135,18 @@ function onRepairChanged() {
     fetchJobs()
 }
 
+// CHECK_HISTORY_SIZE is how many recent checks the integrity check section lists.
+const CHECK_HISTORY_SIZE = 5
+
 async function fetchJobs({ quiet = false }: FetchOptions = {}) {
     if (!quiet) jobsLoading.value = true
     try {
-        const res = await api<ApiResponse<JobListResponse>>(
-            `/api/v1/jobs?destination_id=${destinationId}&limit=10&offset=0`
-        )
+        const [res, checks] = await Promise.all([
+            api<ApiResponse<JobListResponse>>(`/api/v1/jobs?destination_id=${destinationId}&limit=10&offset=0`),
+            api<ApiResponse<JobListResponse>>(`/api/v1/jobs?destination_id=${destinationId}&type=check&limit=${CHECK_HISTORY_SIZE}&offset=0`),
+        ])
         jobs.value = res.data.items
+        checkJobs.value = checks.data.items
     } catch {
         // Non-fatal — jobs section stays empty
     } finally {
@@ -263,6 +271,7 @@ function checkModeLabel(d: Destination): string {
     switch (d.check_mode) {
         case 'structure': return t('destinationDetail.checkStructure')
         case 'full': return t('destinationDetail.checkFull')
+        case 'rolling': return t('destinationDetail.checkRolling', { parts: d.check_rolling_parts, next: d.check_rolling_next })
         default: return t('destinationDetail.checkSubset', { percent: d.check_subset_percent })
     }
 }
@@ -534,6 +543,34 @@ useLiveRefresh((c) => c.type === 'jobs' || (c.type === 'destinations' && (c.id =
                     </RouterLink>
                 </template>
                 <span v-else class="text-muted-foreground">{{ t('destinationDetail.neverRun') }}</span>
+            </div>
+
+            <!-- When all pack data was last read without error: a full check or a
+                 completed rolling cycle. -->
+            <div v-if="destination.check_mode === 'rolling' || destination.last_full_coverage_at"
+                class="flex items-center gap-2 text-sm" data-testid="full-coverage">
+                <span class="text-xs text-muted-foreground">{{ t('destinationDetail.fullCoverage') }}</span>
+                <span :class="destination.last_full_coverage_at ? '' : 'text-muted-foreground'">
+                    {{ destination.last_full_coverage_at ? formatDate(destination.last_full_coverage_at) : t('destinationDetail.fullCoverageNever') }}
+                </span>
+            </div>
+
+            <div v-if="checkJobs.length" class="flex flex-col gap-1.5" data-testid="check-history">
+                <span class="text-xs text-muted-foreground">{{ t('destinationDetail.checkHistory') }}</span>
+                <ul class="flex flex-col gap-1.5 text-sm">
+                    <li v-for="job in checkJobs" :key="job.id" class="flex flex-wrap items-center gap-x-3 gap-y-1">
+                        <Badge :variant="statusVariant(job.status)" :class="statusClass(job.status)" :title="job.error || undefined">
+                            {{ statusLabel(job.status) }}
+                        </Badge>
+                        <span class="text-muted-foreground">{{ formatDate(job.started_at || job.created_at) }}</span>
+                        <span class="text-xs text-muted-foreground">{{ formatDuration(job.started_at, job.ended_at) }}</span>
+                        <span v-if="checkParamsLabel(job)" class="text-xs text-muted-foreground">{{ checkParamsLabel(job) }}</span>
+                        <RouterLink :to="{ name: 'job-detail', params: { id: job.id } }"
+                            class="text-xs underline underline-offset-4 text-muted-foreground hover:text-foreground">
+                            {{ t('destinationDetail.viewJob') }}
+                        </RouterLink>
+                    </li>
+                </ul>
             </div>
 
             <p v-if="destination.check_enabled && !destination.retention_agent_id" class="text-xs text-destructive">

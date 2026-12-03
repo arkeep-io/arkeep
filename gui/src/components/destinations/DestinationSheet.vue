@@ -172,6 +172,7 @@ const CHECK_MODES = computed<{ value: CheckMode; label: string; description: str
     { value: 'structure', label: t('destinationSheet.checkStructure'), description: t('destinationSheet.checkStructureDescription') },
     { value: 'subset', label: t('destinationSheet.checkSubset'), description: t('destinationSheet.checkSubsetDescription') },
     { value: 'full', label: t('destinationSheet.checkFull'), description: t('destinationSheet.checkFullDescription') },
+    { value: 'rolling', label: t('destinationSheet.checkRolling'), description: t('destinationSheet.checkRollingDescription') },
 ])
 
 // ---------------------------------------------------------------------------
@@ -221,6 +222,7 @@ function defaultValues() {
         check_stale_mode: 'auto' as StaleMode,
         check_stale_hours: 336 as number | string,
         check_healthcheck_url: '',
+        check_rolling_parts: 30 as number | string,
     }
 }
 
@@ -291,6 +293,8 @@ function maintenanceCreds(v: FormValues): Record<string, string> | null {
 
 const retentionKeep = integerInRange(0, MAX_RETENTION_KEEP)
 const subsetPercent = integerInRange(1, 100)
+// restic splits the pack data into at most 256 parts.
+const rollingParts = integerInRange(2, 256)
 
 const schema = toTypedSchema(
     z.object({
@@ -322,7 +326,7 @@ const schema = toTypedSchema(
         retention_yearly: retentionKeep,
         check_enabled: z.boolean(),
         check_schedule: z.string(),
-        check_mode: z.enum(['structure', 'subset', 'full']),
+        check_mode: z.enum(['structure', 'subset', 'full', 'rolling']),
         // Checked in superRefine, only for a subset check. Not a z.union:
         // @vee-validate/zod reads zod 3 union errors and fails on zod 4 ones.
         check_subset_percent: z.unknown(),
@@ -333,6 +337,7 @@ const schema = toTypedSchema(
         check_stale_mode: z.enum(['auto', 'custom', 'off']),
         check_stale_hours: z.unknown(),
         check_healthcheck_url: z.string().trim().refine(v => v === '' || isHttpURL(v), { error: () => t('destinationSheet.validation.urlHttp') }),
+        check_rolling_parts: z.unknown(),
     }).superRefine((v, ctx) => {
         const issue = (path: string, message: string) => ctx.addIssue({ code: 'custom', path: [path], message })
 
@@ -385,6 +390,10 @@ const schema = toTypedSchema(
             if (v.check_mode === 'subset') {
                 const result = subsetPercent.safeParse(v.check_subset_percent)
                 if (!result.success) issue('check_subset_percent', result.error.issues[0]!.message)
+            }
+            if (v.check_mode === 'rolling') {
+                const result = rollingParts.safeParse(v.check_rolling_parts)
+                if (!result.success) issue('check_rolling_parts', result.error.issues[0]!.message)
             }
         }
 
@@ -476,6 +485,7 @@ const { value: retentionHealthcheckURL, errorMessage: retentionHealthcheckURLErr
 const { value: checkStaleMode } = useField<StaleMode>('check_stale_mode')
 const { value: checkStaleHours, errorMessage: checkStaleHoursError } = useField<number | string>('check_stale_hours')
 const { value: checkHealthcheckURL, errorMessage: checkHealthcheckURLError } = useField<string>('check_healthcheck_url')
+const { value: checkRollingParts, errorMessage: checkRollingPartsError } = useField<number | string>('check_rolling_parts')
 
 const retentionNeedsReview = ref(false)
 const submitError = ref<string | null>(null)
@@ -562,6 +572,7 @@ function valuesFromDestination(dest: Destination, asClone: boolean): FormValues 
         check_stale_mode: staleMode(dest.check_stale_after_hours),
         check_stale_hours: staleHours(dest.check_stale_after_hours),
         check_healthcheck_url: dest.check_healthcheck_url ?? '',
+        check_rolling_parts: dest.check_rolling_parts || 30,
     }
 
     switch (dest.type as DestType) {
@@ -655,6 +666,7 @@ const onSubmit = handleSubmit(async (formValues) => {
         retention_healthcheck_url: values.retention_healthcheck_url,
         check_stale_after_hours: staleAfterHours(values.check_stale_mode, values.check_stale_hours as number | string),
         check_healthcheck_url: values.check_healthcheck_url,
+        check_rolling_parts: Number(values.check_rolling_parts),
     }
 
     try {
@@ -1288,6 +1300,14 @@ function onOpenChange(value: boolean) {
                             <Input id="check-subset" v-model="checkSubsetPercent" type="number" min="1" max="100"
                                 :class="checkSubsetPercentError ? 'border-destructive focus-visible:ring-destructive/30' : ''" />
                             <FieldError v-if="checkSubsetPercentError">{{ checkSubsetPercentError }}</FieldError>
+                        </Field>
+
+                        <Field v-if="checkMode === 'rolling'">
+                            <FieldLabel for="check-rolling-parts">{{ t('destinationSheet.rollingParts') }}</FieldLabel>
+                            <Input id="check-rolling-parts" v-model="checkRollingParts" type="number" min="2" max="256"
+                                :class="checkRollingPartsError ? 'border-destructive focus-visible:ring-destructive/30' : ''" />
+                            <FieldError v-if="checkRollingPartsError">{{ checkRollingPartsError }}</FieldError>
+                            <p v-else class="text-muted-foreground text-xs">{{ t('destinationSheet.rollingPartsHelp') }}</p>
                         </Field>
 
                         <p class="text-sm font-medium">{{ t('destinationSheet.schedule') }}</p>

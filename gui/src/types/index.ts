@@ -234,6 +234,12 @@ export interface Destination {
   check_stale_since: string
   retention_healthcheck_url: string
   check_healthcheck_url: string
+  // Mode 'rolling': the next run reads part check_rolling_next of
+  // check_rolling_parts. last_full_coverage_at: when the pack data was last
+  // read in full without error, by a full check or a completed rolling cycle.
+  check_rolling_parts: number
+  check_rolling_next: number
+  last_full_coverage_at: string // RFC3339, '' if never
   // policy_count: how many live policies write to this destination — backs
   // the "already used by N other policies" notice in the policy editor's
   // destination picker.
@@ -317,8 +323,18 @@ export interface DestinationLock {
 }
 
 // structure: repository metadata only; subset: plus a share of the pack data;
-// full: plus all pack data.
-export type CheckMode = 'structure' | 'subset' | 'full'
+// full: plus all pack data; rolling: plus the next of check_rolling_parts
+// parts of the pack data, so every pack is read over that many runs.
+export type CheckMode = 'structure' | 'subset' | 'full' | 'rolling'
+
+// CheckParams are the settings a check job ran with (its params): part and
+// parts are set for mode 'rolling' only.
+export interface CheckParams {
+  mode: CheckMode
+  subset_percent?: number
+  part?: number
+  parts?: number
+}
 
 // ─── Policy ───────────────────────────────────────────────────────────────────
 
@@ -453,7 +469,7 @@ export interface Job {
   // params: the parameters of a job started from the GUI with options (a
   // repair's RepairParams), null otherwise. requested_by: the email of the
   // admin who started it, '' for scheduled jobs.
-  params?: RepairParams | null
+  params?: RepairParams | CheckParams | null
   requested_by?: string
 }
 

@@ -3,7 +3,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { mountPage, settle } from '@/test/mount'
 import { useAuthStore } from '@/stores/auth'
 import { api } from '@/services/api'
-import type { Destination, User } from '@/types'
+import type { Destination, Job, User } from '@/types'
 import DestinationDetailPage from './DestinationDetailPage.vue'
 
 vi.mock('@/services/api', () => ({
@@ -32,8 +32,9 @@ const destination = {
 
 // mountAs mounts the page for a signed-in user of the given role, with the
 // destination the API returns.
-async function mountAs(role: 'admin' | 'user', dest: Destination = destination) {
+async function mountAs(role: 'admin' | 'user', dest: Destination = destination, checkJobs: Job[] = []) {
   vi.mocked(api).mockImplementation(async (url: string) => {
+    if (url.includes('/jobs') && url.includes('type=check')) return { data: { items: checkJobs, total: checkJobs.length } }
     if (url.includes('/jobs')) return { data: { items: [], total: 0 } }
     if (url.endsWith('/reset-repository')) return { data: { ...dest, repo_initialized_at: '' } }
     return { data: dest }
@@ -110,5 +111,32 @@ describe('DestinationDetailPage', () => {
       expect(wrapper.find('[data-testid="delete-rights"]').text()).toContain('the storage itself decides who can delete')
       expect(wrapper.find('[data-testid="delete-rights-shared"]').exists()).toBe(false)
     })
+  })
+
+  it('shows the rolling check cycle, when all data was last read, and the recent checks', async () => {
+    const rolling = {
+      ...destination, check_enabled: true, check_schedule: '0 3 * * *', check_mode: 'rolling', check_rolling_parts: 30, check_rolling_next: 4,
+      last_full_coverage_at: '2026-11-20T03:00:00Z',
+    } as unknown as Destination
+    const check = {
+      id: 'j1', type: 'check', status: 'succeeded', error: '', created_at: '2026-12-01T03:00:00Z',
+      started_at: '2026-12-01T03:00:00Z', ended_at: '2026-12-01T03:02:05Z',
+      params: { mode: 'rolling', part: 3, parts: 30 },
+    } as unknown as Job
+    const wrapper = await mountAs('user', rolling, [check])
+
+    expect(wrapper.text()).toContain('All data over 30 runs (part 4 next)')
+    expect(wrapper.find('[data-testid="full-coverage"]').text()).not.toContain('Not yet')
+    const history = wrapper.find('[data-testid="check-history"]')
+    expect(history.text()).toContain('Part 3 of 30 of the data')
+    expect(history.text()).toContain('2m 5s')
+    expect(vi.mocked(api).mock.calls.some(([url]) => String(url).includes('&type=check&limit=5'))).toBe(true)
+  })
+
+  it('says when a rolling cycle has not completed yet', async () => {
+    const rolling = { ...destination, check_enabled: true, check_schedule: '0 3 * * *', check_mode: 'rolling', check_rolling_parts: 30, check_rolling_next: 1, last_full_coverage_at: '' } as unknown as Destination
+    const wrapper = await mountAs('user', rolling)
+    expect(wrapper.find('[data-testid="full-coverage"]').text()).toContain('Not yet')
+    expect(wrapper.find('[data-testid="check-history"]').exists()).toBe(false)
   })
 })
