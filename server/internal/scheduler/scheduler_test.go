@@ -401,7 +401,19 @@ func newQueueFixture(t *testing.T) *queueFixture {
 	return &queueFixture{t: t, s: s, gdb: gdb, jobs: jobs, f: f, stream: stream}
 }
 
+// dest creates a destination whose repository already exists, so backups
+// hold it shared.
 func (q *queueFixture) dest(name string) *db.Destination {
+	q.t.Helper()
+	d := q.newDest(name)
+	if err := q.s.dests.MarkRepoInitialized(context.Background(), d.ID, time.Now().UTC()); err != nil {
+		q.t.Fatalf("mark repository initialized: %v", err)
+	}
+	return d
+}
+
+// newDest creates a destination whose repository does not exist yet.
+func (q *queueFixture) newDest(name string) *db.Destination {
 	q.t.Helper()
 	d := &db.Destination{Name: name, Type: "local", Config: `{"path":"/backups"}`, Enabled: true}
 	if err := q.s.dests.Create(context.Background(), d); err != nil {
