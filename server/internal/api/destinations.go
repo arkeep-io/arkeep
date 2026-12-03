@@ -732,7 +732,8 @@ func (h *DestinationHandler) Update(w http.ResponseWriter, r *http.Request) {
 	}
 	// The same holds for kept maintenance credentials: those without their
 	// own address follow the configured one.
-	if newMaintenanceHost := destutil.MaintenanceCredentialHost(dest); !newMaintenance && oldMaintenanceHost != "" &&
+	keptMaintenance := !newMaintenance && !req.RemoveMaintenanceCredentials
+	if newMaintenanceHost := destutil.MaintenanceCredentialHost(dest); keptMaintenance && oldMaintenanceHost != "" &&
 		newMaintenanceHost != oldMaintenanceHost {
 		ErrBadRequest(w, "the server changed: enter the maintenance credentials again for "+newMaintenanceHost)
 		return
