@@ -242,6 +242,19 @@ function typeLabel(type: string): string {
     return te(key) ? t(key) : type
 }
 
+// DeleteRights says who can delete from a destination's repository (ADR 0030):
+// nobody (append-only), only the maintenance agent (maintenance credentials),
+// every backup host (s3 and rest with one credential set), or whatever the
+// storage itself allows (local, sftp) or each agent's rclone.conf (rclone).
+type DeleteRights = 'none' | 'maintenance' | 'shared' | 'storage' | 'rclone'
+
+function deleteRights(d: Destination): DeleteRights {
+    if (d.append_only) return 'none'
+    if (d.type === 'rclone') return 'rclone'
+    if (d.type !== 's3' && d.type !== 'rest') return 'storage'
+    return d.has_maintenance_credentials ? 'maintenance' : 'shared'
+}
+
 function checkModeLabel(d: Destination): string {
     switch (d.check_mode) {
         case 'structure': return t('destinationDetail.checkStructure')
@@ -451,6 +464,34 @@ useLiveRefresh((c) => c.type === 'jobs' || (c.type === 'destinations' && (c.id =
         <div v-else-if="loading" class="border rounded-md p-4 flex flex-col gap-3">
             <Skeleton class="w-24 h-4" />
             <Skeleton class="w-full h-8" />
+        </div>
+
+        <!-- ── Delete rights (ADR 0030) ─────────────────────────────────────
+             Which hosts receive credentials that can delete this repository. -->
+        <div v-if="!loading && destination" data-testid="delete-rights" class="border rounded-md p-4 flex flex-col gap-3">
+            <h2 class="text-sm font-semibold">{{ t('destinationDetail.deleteRights') }}</h2>
+            <p v-if="deleteRights(destination) === 'none'" class="text-sm text-muted-foreground">
+                {{ t('destinationDetail.deleteRightsNone') }}
+            </p>
+            <p v-else-if="deleteRights(destination) === 'maintenance'" class="text-sm text-muted-foreground">
+                <i18n-t v-if="destination.retention_agent_name" keypath="destinationDetail.deleteRightsMaintenance" scope="global">
+                    <template #name><span class="font-medium text-foreground">{{ destination.retention_agent_name }}</span></template>
+                </i18n-t>
+                <template v-else>{{ t('destinationDetail.deleteRightsMaintenanceNoAgent') }}</template>
+            </p>
+            <Alert v-else-if="deleteRights(destination) === 'shared'" data-testid="delete-rights-shared"
+                class="border-amber-200 bg-amber-50 dark:border-amber-800 dark:bg-amber-950/30">
+                <AlertTriangle class="h-4 w-4 text-amber-600 dark:text-amber-400" />
+                <AlertDescription class="text-amber-800 dark:text-amber-300 text-xs">
+                    {{ t('destinationDetail.deleteRightsShared') }}
+                </AlertDescription>
+            </Alert>
+            <p v-else-if="deleteRights(destination) === 'rclone'" class="text-sm text-muted-foreground">
+                {{ t('destinationDetail.deleteRightsRclone') }}
+            </p>
+            <p v-else class="text-sm text-muted-foreground">
+                {{ t('destinationDetail.deleteRightsStorage') }}
+            </p>
         </div>
 
         <!-- ── Integrity check (issue #307) ────────────────────────────────── -->

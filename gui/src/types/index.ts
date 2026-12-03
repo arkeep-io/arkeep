@@ -165,6 +165,10 @@ export interface Destination {
   // on file, captured when it was imported from a pre-existing repository.
   // Never the password itself — credentials are write-only.
   has_repo_password: boolean
+  // has_maintenance_credentials: true when this destination has a separate
+  // maintenance credential set (ADR 0030): only its maintenance agent then
+  // receives credentials meant to delete. Never the credentials themselves.
+  has_maintenance_credentials: boolean
 
   // Retention (issue #130) — one configuration per destination, applied
   // uniformly to every policy's own snapshot-tag pool here.

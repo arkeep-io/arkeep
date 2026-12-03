@@ -679,6 +679,18 @@ const en = {
     retentionMonthly: 'Monthly',
     retentionYearly: 'Yearly',
     agent: 'Agent: {name}',
+    deleteRights: 'Delete Rights',
+    deleteRightsNone: 'No agent: Arkeep never deletes snapshots from an append-only destination.',
+    deleteRightsMaintenance:
+      'Only {name}, the maintenance agent, receives the maintenance credentials. Backups and restores receive the destination credentials.',
+    deleteRightsMaintenanceNoAgent:
+      'Only the maintenance agent receives the maintenance credentials, and none is assigned yet. Backups and restores receive the destination credentials.',
+    deleteRightsShared:
+      'Every agent that backs up here receives the same credentials. If they can delete, any of those hosts can delete this repository. Edit the destination to add maintenance credentials.',
+    deleteRightsStorage:
+      'Every agent that backs up here uses the same access, so the storage itself decides who can delete (file permissions, the SFTP server).',
+    deleteRightsRclone:
+      "Each agent uses the remote from its own rclone.conf: give the backup hosts a key that cannot delete, and the maintenance agent a full one.",
     integrityCheck: 'Integrity Check',
     checksDisabled: 'Scheduled integrity checks are disabled for this destination.',
     depth: 'Depth',
@@ -958,6 +970,17 @@ const en = {
     maintenanceAgent: 'Maintenance Agent',
     maintenanceAgentHelp:
       'Which connected agent runs retention sweeps and integrity checks for this destination. It must be able to reach the repository.',
+    maintenanceCredentials: 'Maintenance credentials',
+    maintenanceCredentialsHelp:
+      'Only the maintenance agent receives these, for retention sweeps, integrity checks and repairs. Backups, restores and browsing keep the credentials above, which can then be credentials that cannot delete.',
+    maintenanceCredentialsStored: 'Maintenance credentials are stored. Leave the fields blank to keep them.',
+    maintenanceUrl: 'Maintenance server URL',
+    maintenanceUrlHelp:
+      'A rest-server on the same repository without --append-only, used by the maintenance agent only. Leave blank to use the URL above.',
+    removeMaintenanceCredentials: 'Remove maintenance credentials',
+    removeMaintenanceCredentialsHelp: 'Every job then uses the credentials above again.',
+    backupCanDeleteWarning:
+      'Every agent that backs up here receives the credentials above. If they can delete, any of those hosts can delete this repository. Give them credentials that can only add (and remove lock files under locks/), and enter the full ones here.',
     enabled: 'Enabled',
     enabledHelp:
       'Disabled destinations are skipped by backups, snapshot sync and scheduled retention and checks.',
@@ -991,6 +1014,8 @@ const en = {
       accessKeyRequired: 'Access key is required',
       secretKeyRequired: 'Secret key is required',
       passwordOrKey: 'Enter a password or a private key',
+      maintenanceSameIdentity: 'Use another key or user than the backup credentials',
+      maintenanceUserOrUrl: 'Enter a username or a server URL',
       scheduleRequired: 'A schedule is required.',
       keepRequired: 'Set at least one keep value above 0.',
       agentRequired: 'An agent is required to run retention sweeps and integrity checks.',

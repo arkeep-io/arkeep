@@ -190,6 +190,10 @@ function defaultValues() {
         sftp_host_key: '',
         rest_url: '', rest_user: '', rest_password: '',
         rclone_remote: '', rclone_path: '',
+        // Maintenance credentials (ADR 0030), s3 and rest only.
+        maint_s3_access_key: '', maint_s3_secret_key: '',
+        maint_rest_user: '', maint_rest_password: '', maint_rest_url: '',
+        remove_maintenance: false,
         import_enabled: false,
         import_agent_id: '',
         import_repo_password: '',
@@ -258,6 +262,23 @@ function hasEnteredCredentials(creds: Record<string, string>): boolean {
     return Object.values(creds).some(v => v != null && String(v).trim() !== '')
 }
 
+// MAINTENANCE_TYPES take a second credential set that only the maintenance
+// agent receives (ADR 0030). Mirrors destutil.MaintenanceCredentialTypes.
+const MAINTENANCE_TYPES: readonly DestType[] = ['s3', 'rest']
+
+// maintenanceCreds builds the maintenance credentials of the selected type
+// from the form values, null for a type that does not take them.
+function maintenanceCreds(v: FormValues): Record<string, string> | null {
+    switch (v.type) {
+        case 's3':
+            return { access_key: v.maint_s3_access_key, secret_key: v.maint_s3_secret_key }
+        case 'rest':
+            return { user: v.maint_rest_user, password: v.maint_rest_password, url: v.maint_rest_url.trim() }
+        default:
+            return null
+    }
+}
+
 const retentionKeep = integerInRange(0, MAX_RETENTION_KEEP)
 const subsetPercent = integerInRange(1, 100)
 
@@ -273,6 +294,9 @@ const schema = toTypedSchema(
         sftp_password: z.string(), sftp_private_key: z.string(), sftp_host_key: z.string(),
         rest_url: z.string(), rest_user: z.string(), rest_password: z.string(),
         rclone_remote: z.string(), rclone_path: z.string(),
+        maint_s3_access_key: z.string(), maint_s3_secret_key: z.string(),
+        maint_rest_user: z.string(), maint_rest_password: z.string(), maint_rest_url: z.string(),
+        remove_maintenance: z.boolean(),
         import_enabled: z.boolean(),
         import_agent_id: z.string(),
         import_repo_password: z.string(),
@@ -307,6 +331,25 @@ const schema = toTypedSchema(
             const credsResult = credSchemas[v.type].safeParse(creds)
             if (!credsResult.success) {
                 for (const i of credsResult.error.issues) issue(`${v.type}_${String(i.path[0])}`, i.message)
+            }
+        }
+
+        // Maintenance credentials, checked like the server does when entered:
+        // complete, and another identity than the backup credentials.
+        const maint = maintenanceCreds(v as FormValues)
+        if (maint && !v.remove_maintenance && hasEnteredCredentials(maint)) {
+            if (v.type === 's3') {
+                if (!maint.access_key?.trim()) issue('maint_s3_access_key', t('destinationSheet.validation.accessKeyRequired'))
+                if (!maint.secret_key?.trim()) issue('maint_s3_secret_key', t('destinationSheet.validation.secretKeyRequired'))
+                if (maint.access_key?.trim() && maint.access_key.trim() === v.s3_access_key.trim()) {
+                    issue('maint_s3_access_key', t('destinationSheet.validation.maintenanceSameIdentity'))
+                }
+            } else {
+                if (!maint.user?.trim() && !maint.url) issue('maint_rest_user', t('destinationSheet.validation.maintenanceUserOrUrl'))
+                if (maint.url && !/^https?:\/\/[^/]/i.test(maint.url)) issue('maint_rest_url', t('destinationSheet.validation.urlHttp'))
+                if (!maint.url && maint.user?.trim() && maint.user.trim() === v.rest_user.trim()) {
+                    issue('maint_rest_user', t('destinationSheet.validation.maintenanceSameIdentity'))
+                }
             }
         }
 
@@ -373,6 +416,14 @@ const { value: restPassword } = useField<string>('rest_password')
 const { value: rcloneRemote, errorMessage: rcloneRemoteError } = useField<string>('rclone_remote')
 const { value: rclonePath, errorMessage: rclonePathError } = useField<string>('rclone_path')
 
+// Maintenance credentials (ADR 0030)
+const { value: maintS3AccessKey, errorMessage: maintS3AccessKeyError } = useField<string>('maint_s3_access_key')
+const { value: maintS3SecretKey, errorMessage: maintS3SecretKeyError } = useField<string>('maint_s3_secret_key')
+const { value: maintRestUser, errorMessage: maintRestUserError } = useField<string>('maint_rest_user')
+const { value: maintRestPassword } = useField<string>('maint_rest_password')
+const { value: maintRestUrl, errorMessage: maintRestUrlError } = useField<string>('maint_rest_url')
+const { value: removeMaintenance } = useField<boolean>('remove_maintenance')
+
 // Import — only used during creation, not edit
 const { value: importEnabled } = useField<boolean>('import_enabled')
 const { value: importAgentId, errorMessage: importAgentError } = useField<string>('import_agent_id')
@@ -410,6 +461,23 @@ const importSummary = computed(() =>
 // The maintenance agent runs both retention sweeps and integrity checks, so
 // it is needed as soon as either is on.
 const needsMaintenanceAgent = computed(() => (retentionEnabled.value && !appendOnly.value) || checkEnabled.value)
+
+// Maintenance credentials (ADR 0030): offered for s3 and rest. Stored ones are
+// never shown, only that they exist.
+const supportsMaintenance = computed(() => MAINTENANCE_TYPES.includes(selectedType.value))
+const hasStoredMaintenance = computed(() => isEdit.value && !!props.destination?.has_maintenance_credentials)
+const maintenanceEntered = computed(() => {
+    const maint = selectedType.value === 's3'
+        ? [maintS3AccessKey.value, maintS3SecretKey.value]
+        : [maintRestUser.value, maintRestPassword.value, maintRestUrl.value]
+    return maint.some((v) => v.trim() !== '')
+})
+// Without maintenance credentials every backup host receives the only
+// credentials, so they must be able to delete for retention to work.
+const backupCanDelete = computed(() =>
+    supportsMaintenance.value && !appendOnly.value && !maintenanceEntered.value
+    && (!hasStoredMaintenance.value || removeMaintenance.value),
+)
 
 // ---------------------------------------------------------------------------
 // Reset / populate
@@ -520,6 +588,7 @@ const onSubmit = handleSubmit(async (formValues) => {
     importError.value = null
 
     const { config, creds } = configAndCreds(values)
+    const maint = maintenanceCreds(values)
     const settings = {
         append_only: values.append_only,
         retention_enabled: values.retention_enabled,
@@ -551,6 +620,11 @@ const onSubmit = handleSubmit(async (formValues) => {
             if (hasEnteredCredentials(creds)) {
                 body.credentials = JSON.stringify(creds)
             }
+            if (maint && values.remove_maintenance) {
+                body.remove_maintenance_credentials = true
+            } else if (maint && hasEnteredCredentials(maint)) {
+                body.maintenance_credentials = JSON.stringify(maint)
+            }
             await api(`/api/v1/destinations/${props.destination.id}`, {
                 method: 'PATCH',
                 body,
@@ -564,6 +638,9 @@ const onSubmit = handleSubmit(async (formValues) => {
                 config: JSON.stringify(config),
                 credentials: JSON.stringify(creds),
                 ...settings,
+            }
+            if (maint && hasEnteredCredentials(maint)) {
+                body.maintenance_credentials = JSON.stringify(maint)
             }
             if (values.import_enabled) {
                 body.import_agent_id = values.import_agent_id
@@ -877,6 +954,81 @@ function onOpenChange(value: boolean) {
                                 :class="rclonePathError ? 'border-destructive focus-visible:ring-destructive/30' : ''" />
                             <FieldError v-if="rclonePathError">{{ rclonePathError }}</FieldError>
                         </Field>
+                    </template>
+
+                    <!-- ── Maintenance credentials (ADR 0030) ──────────────────────────
+                         s3 and rest only: a second credential set that only the
+                         maintenance agent receives, so the backup credentials above
+                         can be ones that cannot delete. -->
+                    <template v-if="supportsMaintenance">
+                        <Separator />
+                        <p class="text-sm font-medium">
+                            {{ t('destinationSheet.maintenanceCredentials') }}
+                            <span class="text-muted-foreground font-normal"> {{ t('common.optional') }}</span>
+                        </p>
+                        <p class="text-muted-foreground text-xs -mt-2">
+                            {{ t('destinationSheet.maintenanceCredentialsHelp') }}
+                        </p>
+                        <p v-if="hasStoredMaintenance && !removeMaintenance" data-testid="maintenance-credentials-stored"
+                            class="text-muted-foreground text-xs -mt-2">
+                            {{ t('destinationSheet.maintenanceCredentialsStored') }}
+                        </p>
+
+                        <template v-if="!removeMaintenance && selectedType === 's3'">
+                            <Field>
+                                <FieldLabel for="maint-s3-access-key">{{ t('destinationSheet.accessKey') }}</FieldLabel>
+                                <Input id="maint-s3-access-key" v-model="maintS3AccessKey" autocomplete="off"
+                                    :class="maintS3AccessKeyError ? 'border-destructive focus-visible:ring-destructive/30' : ''" />
+                                <FieldError v-if="maintS3AccessKeyError">{{ maintS3AccessKeyError }}</FieldError>
+                            </Field>
+                            <Field>
+                                <FieldLabel for="maint-s3-secret-key">{{ t('destinationSheet.secretKey') }}</FieldLabel>
+                                <Input id="maint-s3-secret-key" v-model="maintS3SecretKey" type="password" autocomplete="off"
+                                    :class="maintS3SecretKeyError ? 'border-destructive focus-visible:ring-destructive/30' : ''" />
+                                <FieldError v-if="maintS3SecretKeyError">{{ maintS3SecretKeyError }}</FieldError>
+                            </Field>
+                        </template>
+
+                        <template v-if="!removeMaintenance && selectedType === 'rest'">
+                            <Field>
+                                <FieldLabel for="maint-rest-user">{{ t('destinationSheet.username') }}</FieldLabel>
+                                <Input id="maint-rest-user" v-model="maintRestUser" autocomplete="off"
+                                    :class="maintRestUserError ? 'border-destructive focus-visible:ring-destructive/30' : ''" />
+                                <FieldError v-if="maintRestUserError">{{ maintRestUserError }}</FieldError>
+                            </Field>
+                            <Field>
+                                <FieldLabel for="maint-rest-password">{{ t('common.password') }}</FieldLabel>
+                                <Input id="maint-rest-password" v-model="maintRestPassword" type="password" autocomplete="off" />
+                            </Field>
+                            <Field>
+                                <FieldLabel for="maint-rest-url">
+                                    {{ t('destinationSheet.maintenanceUrl') }} <span class="text-muted-foreground font-normal">{{ t('common.optional') }}</span>
+                                </FieldLabel>
+                                <Input id="maint-rest-url" v-model="maintRestUrl" placeholder="https://rest.example.com:8001/repo" autocomplete="off"
+                                    :class="maintRestUrlError ? 'border-destructive focus-visible:ring-destructive/30' : ''" />
+                                <FieldError v-if="maintRestUrlError">{{ maintRestUrlError }}</FieldError>
+                                <p v-else class="text-muted-foreground text-xs">{{ t('destinationSheet.maintenanceUrlHelp') }}</p>
+                            </Field>
+                        </template>
+
+                        <div v-if="hasStoredMaintenance" class="flex items-center justify-between">
+                            <div>
+                                <p class="text-sm font-medium">{{ t('destinationSheet.removeMaintenanceCredentials') }}</p>
+                                <p class="text-muted-foreground text-xs">
+                                    {{ t('destinationSheet.removeMaintenanceCredentialsHelp') }}
+                                </p>
+                            </div>
+                            <Switch data-testid="remove-maintenance-credentials" :model-value="removeMaintenance"
+                                @update:model-value="removeMaintenance = $event" />
+                        </div>
+
+                        <Alert v-if="backupCanDelete" data-testid="backup-can-delete-warning" variant="default"
+                            class="border-amber-200 bg-amber-50 dark:border-amber-800 dark:bg-amber-950/30">
+                            <AlertTriangle class="h-4 w-4 text-amber-600 dark:text-amber-400" />
+                            <AlertDescription class="text-amber-800 dark:text-amber-300 text-xs">
+                                {{ t('destinationSheet.backupCanDeleteWarning') }}
+                            </AlertDescription>
+                        </Alert>
                     </template>
 
                     <!-- ── Retention (issue #130) ──────────────────────────────────────
