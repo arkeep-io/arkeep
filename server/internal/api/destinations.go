@@ -101,7 +101,7 @@ type destinationResponse struct {
 	RetentionAgentName   string `json:"retention_agent_name"`
 	AppendOnly           bool   `json:"append_only"`
 	RetentionNeedsReview bool   `json:"retention_needs_review"`
-	// Retention scope — issue #559: "policies" (the attached policies'
+	// Retention scope (issue #559): "policies" (the attached policies'
 	// snapshots only) or "repository" (every snapshot of the repository, in
 	// one more pass grouped by RetentionGroupBy and narrowed by
 	// RetentionHosts and RetentionTags). Changed through
