@@ -11,6 +11,7 @@ import {
     Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
 } from '@/components/ui/table'
 import ApiTokenRevokeDialog from '@/components/users/ApiTokenRevokeDialog.vue'
+import { Badge } from '@/components/ui/badge'
 import { AlertCircle, KeyRound } from '@lucide/vue'
 import { api, apiErrorMessage } from '@/services/api'
 import { formatDate } from '@/lib/jobUtils'
@@ -70,6 +71,7 @@ function isExpired(t: ApiToken): boolean {
                         <TableHead>{{ t('apiTokens.page.colUser') }}</TableHead>
                         <TableHead>{{ t('common.name') }}</TableHead>
                         <TableHead>{{ t('apiTokens.page.colToken') }}</TableHead>
+                        <TableHead>{{ t('apiTokens.colScope') }}</TableHead>
                         <TableHead>{{ t('apiTokens.colCreated') }}</TableHead>
                         <TableHead>{{ t('apiTokens.colLastUsed') }}</TableHead>
                         <TableHead>{{ t('apiTokens.colExpires') }}</TableHead>
@@ -79,13 +81,13 @@ function isExpired(t: ApiToken): boolean {
                 <TableBody>
                     <template v-if="loading">
                         <TableRow v-for="n in 3" :key="n">
-                            <TableCell v-for="col in 7" :key="col">
+                            <TableCell v-for="col in 8" :key="col">
                                 <Skeleton class="w-full h-4" />
                             </TableCell>
                         </TableRow>
                     </template>
                     <TableRow v-else-if="tokens.length === 0">
-                        <TableCell colspan="7">
+                        <TableCell colspan="8">
                             <div class="flex flex-col items-center justify-center gap-3 py-12 text-center">
                                 <div class="p-4 rounded-full bg-muted">
                                     <KeyRound class="w-8 h-8 text-muted-foreground" />
@@ -99,6 +101,9 @@ function isExpired(t: ApiToken): boolean {
                             <TableCell class="text-sm">{{ token.user_email }}</TableCell>
                             <TableCell class="text-sm font-medium">{{ token.name }}</TableCell>
                             <TableCell><code class="text-xs">{{ token.hint }}…</code></TableCell>
+                            <TableCell>
+                                <Badge variant="outline" data-testid="api-token-scope">{{ t(`apiTokens.scope.${token.scope}`) }}</Badge>
+                            </TableCell>
                             <TableCell class="text-sm text-muted-foreground whitespace-nowrap">{{ formatDate(token.created_at) }}</TableCell>
                             <TableCell class="text-sm text-muted-foreground whitespace-nowrap">
                                 {{ token.last_used_at ? formatDate(token.last_used_at) : t('apiTokens.never') }}

@@ -7,20 +7,21 @@ const zhCN: MessageSchema = {
     title: "API 令牌",
     page: {
       description:
-        "用户在个人资料中为读取 Arkeep 的程序（例如 Home Assistant 集成）创建的只读令牌。令牌只能看到普通用户可见的内容，且无法更改任何东西。撤销后立即失效。",
+        "用户在个人资料中为使用 Arkeep 的程序（例如 Home Assistant 集成或 Ansible playbook）创建的令牌。只读令牌只能看到普通用户可见的内容，且无法更改任何东西；只有管理员能持有的操作和写入令牌可以启动任务或更改配置。撤销后立即失效。",
       colUser: "用户",
       colToken: "令牌",
       empty: "没有 API 令牌。",
     },
     section: {
       description:
-        "供代表你读取 Arkeep 的程序（例如 Home Assistant 集成）使用的只读令牌。令牌只能看到普通用户可见的内容，且无法更改任何东西。",
+        "供代表你使用 Arkeep 的程序（例如 Home Assistant 集成或 Ansible playbook）使用的令牌。每个令牌都有一个范围，决定它可以做什么。",
       empty: "你还没有 API 令牌。",
       create: "创建令牌",
     },
     colCreated: "创建时间",
     colLastUsed: "最后使用",
     colExpires: "过期时间",
+    colScope: "范围",
     never: "从未",
     neverLower: "从未",
     expiredPrefix: "已过期 ",
@@ -34,6 +35,19 @@ const zhCN: MessageSchema = {
     revokeTitle: "撤销 API 令牌？",
     revokeBodyOf: "（{email}）",
     revokeBodyAfter: "将立即失效。使用它的程序将无法再访问 Arkeep。",
+    scope: {
+      label: "范围",
+      read: "只读",
+      operate: "操作",
+      write: "写入",
+      help: {
+        read: "以普通用户角色的权限读取代理、目标存储、策略、任务和快照。它不能更改任何内容，也不能启动任务。",
+        operate: "可以读取你能读取的内容，并运行策略、保留清理、检查和快照同步，以及取消任务。它不能更改配置。",
+        write: "可以像你一样读取和更改代理、目标存储、策略、快照和设置。请像保管管理员密码一样保管它。",
+      },
+      sessionOnly: "任何令牌都不能管理用户、密码、双因素认证、API 令牌、OIDC 或 SMTP。",
+      readOnlyRole: "你的角色只能创建只读令牌。",
+    },
     expiry: {
       days: "{n} 天",
       oneYear: "1 年",
@@ -42,7 +56,7 @@ const zhCN: MessageSchema = {
     create: {
       title: "创建 API 令牌",
       description:
-        "该令牌可以读取代理、目标存储、策略、任务和快照。它不能更改任何内容、启动任务或管理令牌。",
+        "选择该令牌可以做什么。你可以随时撤销它。",
       namePlaceholder: "Home Assistant",
       expiryLabel: "有效期",
       expiresOn: "令牌将于 {date} 过期。",
@@ -1643,6 +1657,7 @@ const zhCN: MessageSchema = {
     colAction: '操作',
     colResource: '资源',
     colIp: 'IP',
+    viaToken: '通过 API 令牌 {name}',
     empty: '暂无审计事件',
     emptyDetail: '管理员操作会自动记录在这里。',
     pageOf: '第 {page} 页，共 {total} 页',

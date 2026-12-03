@@ -34,6 +34,7 @@ describe('ApiTokensPage', () => {
     expect(wrapper.text()).toContain('alice@example.com')
     expect(wrapper.text()).toContain('ark_Ab3x…')
     expect(wrapper.text()).toContain('Expired')
+    expect(wrapper.find('[data-testid="api-token-scope"]').text()).toBe('Read')
 
     await wrapper.findAll('button').find((b) => b.text() === 'Revoke')!.trigger('click')
     await settle()

@@ -19,16 +19,19 @@ import {
     Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
 } from '@/components/ui/dialog'
 import ApiTokenRevokeDialog from '@/components/users/ApiTokenRevokeDialog.vue'
+import { Badge } from '@/components/ui/badge'
+import { useAuthStore } from '@/stores/auth'
 import { AlertCircle, CalendarIcon, KeyRound, Loader2 } from '@lucide/vue'
 import { api, apiErrorMessage } from '@/services/api'
 import { formatDate } from '@/lib/jobUtils'
-import type { ApiResponse, ApiToken, CreatedApiToken } from '@/types'
+import type { ApiResponse, ApiToken, ApiTokenScope, CreatedApiToken } from '@/types'
 
 // ---------------------------------------------------------------------------
 // List
 // ---------------------------------------------------------------------------
 
 const { t, locale } = useI18n()
+const auth = useAuthStore()
 
 const tokens = ref<ApiToken[]>([])
 const loading = ref(true)
@@ -64,6 +67,18 @@ const expiryOptions = computed(() => [
     { value: 'never', label: t('apiTokens.noExpiry') },
 ])
 
+// Scope choices (ADR 0030): admins can create every scope, other roles only
+// read. The server enforces the same rule.
+const scopeOptions = computed<{ value: ApiTokenScope; label: string }[]>(() => [
+    { value: 'read', label: t('apiTokens.scope.read') },
+    ...(auth.isAdmin
+        ? [
+            { value: 'operate' as const, label: t('apiTokens.scope.operate') },
+            { value: 'write' as const, label: t('apiTokens.scope.write') },
+        ]
+        : []),
+])
+
 // The range of a custom expiry date: from tomorrow, up to the last day whose
 // end is within the server's limit of 3650 days.
 const minExpiryDate = today(getLocalTimeZone()).add({ days: 1 })
@@ -85,6 +100,7 @@ const createForm = useForm({
         name: z.string().trim()
             .min(1, { error: () => t('apiTokens.validation.nameRequired') })
             .max(100, { error: () => t('apiTokens.validation.max100') }),
+        scope: z.enum(['read', 'operate', 'write']),
         expiry: z.string(),
         // The chosen day as "YYYY-MM-DD" when expiry is "custom".
         expiry_date: z.string(),
@@ -93,10 +109,11 @@ const createForm = useForm({
             ctx.addIssue({ code: 'custom', path: ['expiry_date'], message: t('apiTokens.pickDate') })
         }
     })),
-    initialValues: { name: '', expiry: '365', expiry_date: '' },
+    initialValues: { name: '', scope: 'read' as ApiTokenScope, expiry: '365', expiry_date: '' },
 })
 const { isSubmitting: creating } = createForm
 const { value: name, errorMessage: nameError } = useField<string>('name', undefined, { form: createForm })
+const { value: scope } = useField<ApiTokenScope>('scope', undefined, { form: createForm })
 const { value: expiry } = useField<string>('expiry', undefined, { form: createForm })
 const { value: expiryDate, errorMessage: expiryDateError } = useField<string>('expiry_date', undefined, { form: createForm })
 
@@ -138,6 +155,7 @@ const submitCreate = createForm.handleSubmit(async (values) => {
             method: 'POST',
             body: {
                 name: values.name.trim(),
+                scope: values.scope,
                 ...(values.expiry === 'custom'
                     ? { expires_at: endOfDay(values.expiry_date).toISOString() }
                     : { expires_in_days: values.expiry === 'never' ? null : Number(values.expiry) }),
@@ -205,7 +223,10 @@ function isExpired(t: ApiToken): boolean {
                 <li v-for="token in tokens" :key="token.id" class="flex items-center gap-4 px-4 py-3">
                     <KeyRound class="size-4 shrink-0 text-muted-foreground" />
                     <div class="min-w-0 flex-1">
-                        <p class="truncate text-sm font-medium">{{ token.name }}</p>
+                        <p class="flex items-center gap-2 text-sm font-medium">
+                            <span class="truncate">{{ token.name }}</span>
+                            <Badge variant="outline" data-testid="api-token-scope">{{ t(`apiTokens.scope.${token.scope}`) }}</Badge>
+                        </p>
                         <p class="text-xs text-muted-foreground">
                             <code>{{ token.hint }}…</code>
                             · {{ t('apiTokens.createdOn', { date: formatDate(token.created_at) }) }}
@@ -245,6 +266,23 @@ function isExpired(t: ApiToken): boolean {
                             :class="nameError ? 'border-destructive focus-visible:ring-destructive/30' : ''"
                             @keydown.enter.prevent="submitCreate()" />
                         <FieldError v-if="nameError">{{ nameError }}</FieldError>
+                    </Field>
+                    <Field>
+                        <FieldLabel for="api-token-scope">{{ t('apiTokens.scope.label') }}</FieldLabel>
+                        <Select v-model="scope">
+                            <SelectTrigger id="api-token-scope" class="w-40">
+                                <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                                <SelectItem v-for="o in scopeOptions" :key="o.value" :value="o.value">
+                                    {{ o.label }}
+                                </SelectItem>
+                            </SelectContent>
+                        </Select>
+                        <FieldDescription data-testid="api-token-scope-help">
+                            {{ t(`apiTokens.scope.help.${scope}`) }}
+                            {{ auth.isAdmin ? t('apiTokens.scope.sessionOnly') : t('apiTokens.scope.readOnlyRole') }}
+                        </FieldDescription>
                     </Field>
                     <Field>
                         <FieldLabel for="api-token-expiry">{{ t('apiTokens.create.expiryLabel') }}</FieldLabel>
