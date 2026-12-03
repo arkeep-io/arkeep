@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onMounted } from 'vue'
-import { Bell, CheckCheck, AlertTriangle, WifiOff } from '@lucide/vue'
+import { Bell, CheckCheck, AlertTriangle, WifiOff, Clock } from '@lucide/vue'
 import {
     DropdownMenu,
     DropdownMenuContent,
@@ -35,16 +35,17 @@ useWebSocket<WSNotificationPayload>(`notifications:${userId}`, (msg) => {
 type IconComponent = typeof Bell
 
 function typeIcon(type: string): IconComponent {
-    if (type === 'job_success') return CheckCheck
+    if (type === 'job_success' || type.endsWith('_stale_resolved')) return CheckCheck
     if (type === 'job_failure') return AlertTriangle
     if (type === 'agent_offline') return WifiOff
+    if (type.endsWith('_stale')) return Clock
     return Bell
 }
 
 function typeIconClass(type: string): string {
-    if (type === 'job_success') return 'text-green-500 dark:text-green-400'
+    if (type === 'job_success' || type.endsWith('_stale_resolved')) return 'text-green-500 dark:text-green-400'
     if (type === 'job_failure') return 'text-destructive'
-    if (type === 'agent_offline') return 'text-orange-500 dark:text-orange-400'
+    if (type === 'agent_offline' || type.endsWith('_stale')) return 'text-orange-500 dark:text-orange-400'
     return 'text-muted-foreground'
 }
 

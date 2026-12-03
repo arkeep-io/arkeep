@@ -200,6 +200,14 @@ const en = {
     zoneSuffix: ' ({zone})',
     invalid: 'Not a valid cron expression',
   },
+  staleAlert: {
+    auto: 'Automatic',
+    custom: 'Custom',
+    off: 'Off',
+    hours: 'hours',
+    hoursLabel: 'Hours',
+    currentLimit: 'Currently {hours} hours, from the schedule.',
+  },
   common: {
     save: 'Save',
     cancel: 'Cancel',
@@ -811,6 +819,9 @@ const en = {
       "Overrides the event toggles in Settings → Notifications (email, webhook and notification providers) for this policy's jobs.",
     onSuccess: 'On success',
     onFailure: 'On failure',
+    staleAlert: 'Overdue alert',
+    staleAlertHelp:
+      'Notify the admins once when no backup of this policy has succeeded for longer than this, and again when one does. Automatic allows twice the longest gap between scheduled runs.',
     healthchecks: 'Healthchecks.io',
     healthchecksHelp:
       'Ping URL of a Healthchecks check. Each backup pings /start, the URL itself on success and /fail on failure, with the job ID as run ID — so a backup that never runs raises an alert too. Leave empty to disable.',
@@ -977,6 +988,18 @@ const en = {
     cancel: 'Cancel',
     cloneName: 'Copy of {name}',
     submitFailed: 'An error occurred',
+    retentionStaleAlert: 'Retention overdue alert',
+    retentionStaleAlertHelp:
+      'Notify the admins once when no retention sweep has succeeded for longer than this, and again when one does. Automatic allows twice the longest gap between scheduled sweeps.',
+    retentionHealthchecks: 'Retention Healthchecks.io ping URL',
+    retentionHealthchecksHelp:
+      'Each retention sweep pings /start, the URL itself on success and /fail on failure or when a scheduled sweep cannot start. Leave empty to disable.',
+    checkStaleAlert: 'Integrity check overdue alert',
+    checkStaleAlertHelp:
+      'Notify the admins once when no integrity check has succeeded for longer than this, and again when one does. Automatic allows twice the longest gap between scheduled checks.',
+    checkHealthchecks: 'Integrity check Healthchecks.io ping URL',
+    checkHealthchecksHelp:
+      'Each integrity check pings /start, the URL itself on success and /fail on failure or when a scheduled check cannot start. Leave empty to disable.',
     validation: {
       pathRequired: 'Path is required',
       bucketRequired: 'Bucket is required',
