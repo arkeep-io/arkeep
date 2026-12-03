@@ -63,3 +63,27 @@ func TestVersionHandler_UpdateCheckDisabled(t *testing.T) {
 		t.Fatalf("release endpoint called %d times with the update check disabled", calls.Load())
 	}
 }
+
+func TestCompareServerVersions(t *testing.T) {
+	tests := []struct {
+		a, b string
+		want int
+	}{
+		{"0.13.2", "0.13.2", 0},
+		{"v0.13.2", "0.13.2", 0},
+		{"0.13.1", "0.13.2", -1},
+		{"0.14.0", "0.13.9", 1},
+		{"0.13.2-rc1", "0.13.2", 0},
+		// Build metadata never changes the precedence: a build of a release
+		// with a local suffix is that release, not an older one.
+		{"0.13.2+build.5", "0.13.2", 0},
+		{"0.13.2+abc1234", "0.13.3", -1},
+		{"0.13.2-rc1+abc1234", "0.13.2", 0},
+		{"dev", "0.13.2", -1},
+	}
+	for _, tt := range tests {
+		if got := compareServerVersions(tt.a, tt.b); got != tt.want {
+			t.Errorf("compareServerVersions(%q, %q) = %d, want %d", tt.a, tt.b, got, tt.want)
+		}
+	}
+}
