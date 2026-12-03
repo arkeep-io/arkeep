@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"reflect"
 	"testing"
+
+	"github.com/arkeep-io/arkeep/shared/retention"
 )
 
 // The golden files in shared/testdata/contract are the JSON the server sends
@@ -50,6 +52,18 @@ func TestPayloadContract(t *testing.T) {
 			snapshotRepoAccess: contractAccess(),
 			Path:               "/data/docs",
 			Archive:            true,
+		},
+	}
+	cases["forget_preview.json"] = forgetPreviewPayload{
+		Type:         "s3",
+		RepoURL:      "s3:https://s3.example.com/bucket/repo",
+		RepoPassword: "repo-secret",
+		Env:          map[string]string{"AWS_ACCESS_KEY_ID": "key"},
+		Retention:    retentionKeepPayload{Last: 1, Hourly: 2, Daily: 7, Weekly: 4, Monthly: 6, Yearly: 1},
+		Repository: retention.RepositorySweep{
+			GroupBy: retention.GroupByHostPaths,
+			Hosts:   []string{"helios"},
+			Tags:    []string{"legacy"},
 		},
 	}
 	for name, payload := range cases {

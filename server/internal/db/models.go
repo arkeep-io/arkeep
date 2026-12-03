@@ -219,6 +219,11 @@ type Agent struct {
 	// it handles repair jobs (ADR 0026). The server refuses a repair on a
 	// maintenance agent without it, such as an agent older than repairs.
 	RepairAvailable bool `gorm:"not null;default:false"`
+	// RepositoryRetentionAvailable is true when the agent reported
+	// AgentCapabilities.repository_retention: it runs the repository-wide
+	// retention pass and its preview (issue #559). The server refuses the
+	// repository retention scope on a maintenance agent without it.
+	RepositoryRetentionAvailable bool `gorm:"not null;default:false"`
 	// CertFingerprint is the hex SHA-256 of the mTLS client certificate the
 	// agent is bound to; nil until its first registration with one. Read-only
 	// for GORM so that Save on a stale copy can never undo a binding: it is
@@ -292,6 +297,16 @@ type Destination struct {
 	// configuration to inherit unambiguously. Cleared the first time an admin
 	// explicitly saves retention config for this destination.
 	RetentionNeedsReview bool `gorm:"not null;default:false"`
+	// RetentionScope is which snapshots a sweep may forget (issue #559):
+	// retention.ScopePolicies (the attached policies' own, one policy tag at
+	// a time) or retention.ScopeRepository (then also every other snapshot of
+	// the repository, in one more forget pass grouped by RetentionGroupBy and
+	// narrowed by RetentionHosts and RetentionTags, JSON arrays). Written only
+	// through the retention scope endpoint, which needs a confirmation.
+	RetentionScope   string `gorm:"not null;default:'policies'"`
+	RetentionGroupBy string `gorm:"not null;default:'host,paths,tags'"`
+	RetentionHosts   string `gorm:"type:text;not null;default:'[]'"`
+	RetentionTags    string `gorm:"type:text;not null;default:'[]'"`
 
 	// Integrity check (restic check) — run on its own schedule by
 	// RetentionAgentID, which acts as the destination's maintenance agent for

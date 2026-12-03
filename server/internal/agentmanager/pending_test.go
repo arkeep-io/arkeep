@@ -98,3 +98,49 @@ func TestDeliverSnapshotBrowseAndImport_IgnoreOtherAgent(t *testing.T) {
 		t.Errorf("genuine reports delivered: browse=%d, import=%d, want 1 each", len(browse), len(imp))
 	}
 }
+
+// TestRequestForgetPreview sends the preview request on the agent's stream and
+// returns the report the same agent delivers for it, ignoring one from
+// another agent.
+func TestRequestForgetPreview(t *testing.T) {
+	mgr := newTestManager()
+	stream := &captureStream{sent: make(chan *proto.JobAssignment, 1)}
+	mgr.Register("agent-1", "host1", false, stream)
+
+	results := make(chan ForgetPreviewResult, 1)
+	go func() {
+		res, err := mgr.RequestForgetPreview(context.Background(), "agent-1", "corr-1", []byte(`{}`))
+		if err != nil {
+			t.Errorf("RequestForgetPreview: %v", err)
+		}
+		results <- res
+	}()
+
+	var a *proto.JobAssignment
+	select {
+	case a = <-stream.sent:
+	case <-time.After(time.Second):
+		t.Fatal("no forget preview assignment was sent to the agent")
+	}
+	if a.Type != proto.JobType_JOB_TYPE_FORGET_PREVIEW || a.JobId != "corr-1" || string(a.Payload) != `{}` {
+		t.Fatalf("assignment = %v %q %q, want FORGET_PREVIEW corr-1 {}", a.Type, a.JobId, a.Payload)
+	}
+
+	mgr.DeliverForgetPreview(&proto.ForgetPreviewReport{AgentId: "agent-2", CorrelationId: "corr-1", Error: "spoofed"})
+	group := &proto.ForgetPreviewGroup{Host: "helios", KeepCount: 1, RemoveCount: 2}
+	mgr.DeliverForgetPreview(&proto.ForgetPreviewReport{AgentId: "agent-1", CorrelationId: "corr-1",
+		Groups: []*proto.ForgetPreviewGroup{group}, Truncated: true})
+	mgr.DeliverForgetPreview(&proto.ForgetPreviewReport{AgentId: "agent-1", CorrelationId: "corr-1", Error: "duplicate"})
+
+	got := <-results
+	if got.Err != "" || !got.Truncated || len(got.Groups) != 1 || got.Groups[0].Host != "helios" {
+		t.Errorf("result = %+v, want the genuine report", got)
+	}
+}
+
+func TestRequestForgetPreview_AgentNotConnected(t *testing.T) {
+	mgr := newTestManager()
+	if _, err := mgr.RequestForgetPreview(context.Background(), "nobody", "corr", nil); err != ErrAgentNotConnected {
+		t.Fatalf("err = %v, want ErrAgentNotConnected", err)
+	}
+}
