@@ -1,0 +1,592 @@
+[
+  {
+    "id": "aws",
+    "name": "Amazon S3",
+    "group": "cloud",
+    "endpoints": [
+      "s3.{region}.amazonaws.com",
+      "s3-{region}.amazonaws.com",
+      "s3.dualstack.{region}.amazonaws.com",
+      "s3.amazonaws.com"
+    ],
+    "endpoint_patterns": [
+      "^(?:https?://)?s3\\.([a-z0-9](?:[a-z0-9-]*[a-z0-9])?)\\.amazonaws\\.com/?$",
+      "^(?:https?://)?s3-([a-z0-9](?:[a-z0-9-]*[a-z0-9])?)\\.amazonaws\\.com/?$",
+      "^(?:https?://)?s3\\.dualstack\\.([a-z0-9](?:[a-z0-9-]*[a-z0-9])?)\\.amazonaws\\.com/?$",
+      "^(?:https?://)?s3\\.amazonaws\\.com/?$"
+    ],
+    "regions": [],
+    "default_region": "",
+    "bucket_lookup": "auto",
+    "bucket_names": "dns",
+    "object_lock": "s3",
+    "object_lock_at_creation": false,
+    "min_storage_days": 0,
+    "storage_classes": [
+      "STANDARD",
+      "STANDARD_IA",
+      "ONEZONE_IA",
+      "INTELLIGENT_TIERING",
+      "GLACIER_IR"
+    ],
+    "docs_url": "https://docs.aws.amazon.com/AmazonS3/latest/userguide/object-lock.html",
+    "keys_url": "https://console.aws.amazon.com/iam/home#/security_credentials",
+    "verified_on": "2026-12-03"
+  },
+  {
+    "id": "backblaze-b2",
+    "name": "Backblaze B2",
+    "group": "cloud",
+    "endpoints": [
+      "s3.{region}.backblazeb2.com"
+    ],
+    "endpoint_patterns": [
+      "^(?:https?://)?s3\\.([a-z0-9](?:[a-z0-9-]*[a-z0-9])?)\\.backblazeb2\\.com/?$"
+    ],
+    "regions": [],
+    "default_region": "",
+    "bucket_lookup": "auto",
+    "bucket_names": "b2",
+    "object_lock": "s3",
+    "object_lock_at_creation": true,
+    "min_storage_days": 0,
+    "storage_classes": [],
+    "docs_url": "https://www.backblaze.com/docs/cloud-storage-s3-compatible-api",
+    "keys_url": "https://www.backblaze.com/docs/cloud-storage-application-key-capabilities",
+    "verified_on": "2026-12-03"
+  },
+  {
+    "id": "cloudflare-r2",
+    "name": "Cloudflare R2",
+    "group": "cloud",
+    "endpoints": [
+      "{account}.r2.cloudflarestorage.com",
+      "{account}.eu.r2.cloudflarestorage.com",
+      "{account}.fedramp.r2.cloudflarestorage.com"
+    ],
+    "endpoint_patterns": [
+      "^(?:https?://)?(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)\\.r2\\.cloudflarestorage\\.com/?$",
+      "^(?:https?://)?(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)\\.eu\\.r2\\.cloudflarestorage\\.com/?$",
+      "^(?:https?://)?(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)\\.fedramp\\.r2\\.cloudflarestorage\\.com/?$"
+    ],
+    "regions": [
+      "auto"
+    ],
+    "default_region": "auto",
+    "bucket_lookup": "auto",
+    "bucket_names": "no_dots",
+    "object_lock": "provider",
+    "object_lock_at_creation": false,
+    "min_storage_days": 0,
+    "storage_classes": [
+      "STANDARD",
+      "STANDARD_IA"
+    ],
+    "docs_url": "https://developers.cloudflare.com/r2/api/s3/api/",
+    "keys_url": "https://developers.cloudflare.com/r2/api/tokens/",
+    "verified_on": "2026-12-03"
+  },
+  {
+    "id": "wasabi",
+    "name": "Wasabi",
+    "group": "cloud",
+    "endpoints": [
+      "s3.{region}.wasabisys.com",
+      "s3.wasabisys.com"
+    ],
+    "endpoint_patterns": [
+      "^(?:https?://)?s3\\.([a-z0-9](?:[a-z0-9-]*[a-z0-9])?)\\.wasabisys\\.com/?$",
+      "^(?:https?://)?s3\\.wasabisys\\.com/?$"
+    ],
+    "regions": [],
+    "default_region": "",
+    "bucket_lookup": "auto",
+    "bucket_names": "dns",
+    "object_lock": "s3",
+    "object_lock_at_creation": true,
+    "min_storage_days": 90,
+    "storage_classes": [],
+    "docs_url": "https://docs.wasabi.com/docs/how-do-i-use-object-lock",
+    "keys_url": "https://docs.wasabi.com/docs/creating-a-user-account-and-access-key",
+    "verified_on": "2026-12-03"
+  },
+  {
+    "id": "hetzner",
+    "name": "Hetzner Object Storage",
+    "group": "cloud",
+    "endpoints": [
+      "{region}.your-objectstorage.com"
+    ],
+    "endpoint_patterns": [
+      "^(?:https?://)?(fsn1|nbg1|hel1)\\.your-objectstorage\\.com/?$"
+    ],
+    "regions": [
+      "fsn1",
+      "nbg1",
+      "hel1"
+    ],
+    "default_region": "",
+    "bucket_lookup": "dns",
+    "bucket_names": "no_dots",
+    "object_lock": "s3",
+    "object_lock_at_creation": true,
+    "min_storage_days": 0,
+    "storage_classes": [],
+    "docs_url": "https://docs.hetzner.com/storage/object-storage/overview/",
+    "keys_url": "https://docs.hetzner.com/storage/object-storage/getting-started/generating-s3-keys/",
+    "verified_on": "2026-12-03"
+  },
+  {
+    "id": "scaleway",
+    "name": "Scaleway Object Storage",
+    "group": "cloud",
+    "endpoints": [
+      "s3.{region}.scw.cloud"
+    ],
+    "endpoint_patterns": [
+      "^(?:https?://)?s3\\.(fr-par|nl-ams|pl-waw|it-mil)\\.scw\\.cloud/?$"
+    ],
+    "regions": [
+      "fr-par",
+      "nl-ams",
+      "pl-waw",
+      "it-mil"
+    ],
+    "default_region": "",
+    "bucket_lookup": "auto",
+    "bucket_names": "dns",
+    "object_lock": "s3",
+    "object_lock_at_creation": true,
+    "min_storage_days": 0,
+    "storage_classes": [
+      "STANDARD",
+      "ONEZONE_IA"
+    ],
+    "docs_url": "https://www.scaleway.com/en/docs/object-storage/how-to/use-object-lock/",
+    "keys_url": "https://www.scaleway.com/en/docs/iam/how-to/create-api-keys/",
+    "verified_on": "2026-12-03"
+  },
+  {
+    "id": "ovhcloud",
+    "name": "OVHcloud Object Storage",
+    "group": "cloud",
+    "endpoints": [
+      "s3.{region}.io.cloud.ovh.net"
+    ],
+    "endpoint_patterns": [
+      "^(?:https?://)?s3\\.([a-z0-9](?:[a-z0-9-]*[a-z0-9])?)\\.io\\.cloud\\.ovh\\.net/?$"
+    ],
+    "regions": [],
+    "default_region": "",
+    "bucket_lookup": "auto",
+    "bucket_names": "dns",
+    "object_lock": "s3",
+    "object_lock_at_creation": true,
+    "min_storage_days": 0,
+    "storage_classes": [],
+    "docs_url": "https://docs.ovhcloud.com/en/guides/storage-and-backup/object-storage/s3-managing-object-lock",
+    "keys_url": "https://help.ovhcloud.com/csm/en-public-cloud-storage-s3-identity-access-management",
+    "verified_on": "2026-12-03"
+  },
+  {
+    "id": "idrive-e2",
+    "name": "IDrive e2",
+    "group": "cloud",
+    "endpoints": [],
+    "endpoint_patterns": [],
+    "regions": [],
+    "default_region": "",
+    "bucket_lookup": "auto",
+    "bucket_names": "dns",
+    "object_lock": "s3",
+    "object_lock_at_creation": true,
+    "min_storage_days": 0,
+    "storage_classes": [],
+    "docs_url": "https://www.idrive.com/s3-storage-e2/faq-object-lock",
+    "keys_url": "https://www.idrive.com/s3-storage-e2/faq-access-keys",
+    "verified_on": "2026-12-03"
+  },
+  {
+    "id": "digitalocean",
+    "name": "DigitalOcean Spaces",
+    "group": "cloud",
+    "endpoints": [
+      "{region}.digitaloceanspaces.com"
+    ],
+    "endpoint_patterns": [
+      "^(?:https?://)?([a-z0-9](?:[a-z0-9-]*[a-z0-9])?)\\.digitaloceanspaces\\.com/?$"
+    ],
+    "regions": [],
+    "default_region": "",
+    "bucket_lookup": "auto",
+    "bucket_names": "no_dots",
+    "object_lock": "none",
+    "object_lock_at_creation": false,
+    "min_storage_days": 0,
+    "storage_classes": [],
+    "docs_url": "https://docs.digitalocean.com/products/spaces/reference/s3-compatibility/",
+    "keys_url": "https://docs.digitalocean.com/products/spaces/how-to/manage-access/",
+    "verified_on": "2026-12-03"
+  },
+  {
+    "id": "storj",
+    "name": "Storj",
+    "group": "cloud",
+    "endpoints": [
+      "gateway.storjshare.io"
+    ],
+    "endpoint_patterns": [
+      "^(?:https?://)?gateway\\.storjshare\\.io/?$"
+    ],
+    "regions": [],
+    "default_region": "",
+    "bucket_lookup": "auto",
+    "bucket_names": "dns",
+    "object_lock": "s3",
+    "object_lock_at_creation": false,
+    "min_storage_days": 30,
+    "storage_classes": [],
+    "docs_url": "https://storj.dev/dcs/api/s3/object-lock",
+    "keys_url": "https://storj.dev/dcs/access",
+    "verified_on": "2026-12-03"
+  },
+  {
+    "id": "exoscale",
+    "name": "Exoscale SOS",
+    "group": "cloud",
+    "endpoints": [
+      "sos-{region}.exo.io"
+    ],
+    "endpoint_patterns": [
+      "^(?:https?://)?sos-([a-z0-9](?:[a-z0-9-]*[a-z0-9])?)\\.exo\\.io/?$"
+    ],
+    "regions": [],
+    "default_region": "",
+    "bucket_lookup": "auto",
+    "bucket_names": "dns",
+    "object_lock": "s3",
+    "object_lock_at_creation": true,
+    "min_storage_days": 0,
+    "storage_classes": [],
+    "docs_url": "https://community.exoscale.com/product/storage/object-storage/",
+    "keys_url": "https://community.exoscale.com/product/iam/",
+    "verified_on": "2026-12-03"
+  },
+  {
+    "id": "akamai-linode",
+    "name": "Akamai (Linode) Object Storage",
+    "group": "cloud",
+    "endpoints": [
+      "{region}.linodeobjects.com"
+    ],
+    "endpoint_patterns": [
+      "^(?:https?://)?([a-z0-9](?:[a-z0-9-]*[a-z0-9])?)\\.linodeobjects\\.com/?$"
+    ],
+    "regions": [],
+    "default_region": "",
+    "bucket_lookup": "auto",
+    "bucket_names": "dns",
+    "object_lock": "s3",
+    "object_lock_at_creation": true,
+    "min_storage_days": 0,
+    "storage_classes": [],
+    "docs_url": "https://techdocs.akamai.com/cloud-computing/docs/protect-data-with-object-lock",
+    "keys_url": "https://techdocs.akamai.com/cloud-computing/docs/manage-access-keys",
+    "verified_on": "2026-12-03"
+  },
+  {
+    "id": "ibm-cos",
+    "name": "IBM Cloud Object Storage",
+    "group": "cloud",
+    "endpoints": [
+      "s3.{region}.cloud-object-storage.appdomain.cloud"
+    ],
+    "endpoint_patterns": [
+      "^(?:https?://)?s3\\.([a-z0-9](?:[a-z0-9-]*[a-z0-9])?)\\.cloud-object-storage\\.appdomain\\.cloud/?$"
+    ],
+    "regions": [],
+    "default_region": "",
+    "bucket_lookup": "auto",
+    "bucket_names": "dns",
+    "object_lock": "s3",
+    "object_lock_at_creation": false,
+    "min_storage_days": 0,
+    "storage_classes": [],
+    "docs_url": "https://cloud.ibm.com/docs/cloud-object-storage?topic=cloud-object-storage-ol-overview",
+    "keys_url": "https://cloud.ibm.com/docs/cloud-object-storage?topic=cloud-object-storage-uhc-hmac-credentials-main",
+    "verified_on": "2026-12-03"
+  },
+  {
+    "id": "gcs",
+    "name": "Google Cloud Storage (S3 interoperability)",
+    "group": "cloud",
+    "endpoints": [
+      "storage.googleapis.com"
+    ],
+    "endpoint_patterns": [
+      "^(?:https?://)?storage\\.googleapis\\.com/?$"
+    ],
+    "regions": [
+      "auto"
+    ],
+    "default_region": "auto",
+    "bucket_lookup": "auto",
+    "bucket_names": "dns",
+    "object_lock": "provider",
+    "object_lock_at_creation": false,
+    "min_storage_days": 0,
+    "storage_classes": [],
+    "docs_url": "https://cloud.google.com/storage/docs/interoperability",
+    "keys_url": "https://cloud.google.com/storage/docs/authentication/managing-hmackeys",
+    "verified_on": "2026-12-03"
+  },
+  {
+    "id": "oracle-oci",
+    "name": "Oracle Cloud Object Storage",
+    "group": "cloud",
+    "endpoints": [
+      "{account}.compat.objectstorage.{region}.oci.customer-oci.com",
+      "{account}.compat.objectstorage.{region}.oraclecloud.com"
+    ],
+    "endpoint_patterns": [
+      "^(?:https?://)?(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)\\.compat\\.objectstorage\\.([a-z0-9](?:[a-z0-9-]*[a-z0-9])?)\\.oci\\.customer-oci\\.com/?$",
+      "^(?:https?://)?(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)\\.compat\\.objectstorage\\.([a-z0-9](?:[a-z0-9-]*[a-z0-9])?)\\.oraclecloud\\.com/?$"
+    ],
+    "regions": [],
+    "default_region": "",
+    "bucket_lookup": "auto",
+    "bucket_names": "no_dots",
+    "object_lock": "provider",
+    "object_lock_at_creation": false,
+    "min_storage_days": 0,
+    "storage_classes": [],
+    "docs_url": "https://docs.oracle.com/en-us/iaas/Content/Object/Tasks/s3compatibleapi.htm",
+    "keys_url": "https://docs.oracle.com/en-us/iaas/Content/Identity/access/managing-user-credentials.htm",
+    "verified_on": "2026-12-03"
+  },
+  {
+    "id": "tencent-cos",
+    "name": "Tencent Cloud COS",
+    "group": "cloud",
+    "endpoints": [
+      "cos.{region}.myqcloud.com"
+    ],
+    "endpoint_patterns": [
+      "^(?:https?://)?cos\\.([a-z0-9](?:[a-z0-9-]*[a-z0-9])?)\\.myqcloud\\.com/?$"
+    ],
+    "regions": [],
+    "default_region": "",
+    "bucket_lookup": "dns",
+    "bucket_names": "no_dots",
+    "object_lock": "s3",
+    "object_lock_at_creation": false,
+    "min_storage_days": 0,
+    "storage_classes": [],
+    "docs_url": "https://www.tencentcloud.com/document/product/436/40134",
+    "keys_url": "https://www.tencentcloud.com/document/product/598/32675",
+    "verified_on": "2026-12-03"
+  },
+  {
+    "id": "alibaba-oss",
+    "name": "Alibaba Cloud OSS",
+    "group": "cloud",
+    "endpoints": [
+      "oss-{region}.aliyuncs.com"
+    ],
+    "endpoint_patterns": [
+      "^(?:https?://)?oss-([a-z0-9](?:[a-z0-9-]*[a-z0-9])?)\\.aliyuncs\\.com/?$"
+    ],
+    "regions": [],
+    "default_region": "",
+    "bucket_lookup": "dns",
+    "bucket_names": "no_dots",
+    "object_lock": "provider",
+    "object_lock_at_creation": false,
+    "min_storage_days": 0,
+    "storage_classes": [],
+    "docs_url": "https://www.alibabacloud.com/help/en/oss/developer-reference/compatibility-with-amazon-s3",
+    "keys_url": "https://www.alibabacloud.com/help/en/ram/user-guide/create-an-accesskey-pair",
+    "verified_on": "2026-12-03"
+  },
+  {
+    "id": "synology-c2",
+    "name": "Synology C2 Object",
+    "group": "cloud",
+    "endpoints": [
+      "{region}.s3.synologyc2.net"
+    ],
+    "endpoint_patterns": [
+      "^(?:https?://)?([a-z0-9](?:[a-z0-9-]*[a-z0-9])?)\\.s3\\.synologyc2\\.net/?$"
+    ],
+    "regions": [],
+    "default_region": "",
+    "bucket_lookup": "auto",
+    "bucket_names": "dns",
+    "object_lock": "unknown",
+    "object_lock_at_creation": false,
+    "min_storage_days": 0,
+    "storage_classes": [],
+    "docs_url": "https://kb.synology.com/en-global/C2/tutorial/how_to_use_C2_Object",
+    "keys_url": "https://kb.synology.com/en-global/C2/tutorial/how_to_use_C2_Object",
+    "verified_on": "2026-12-03"
+  },
+  {
+    "id": "impossible-cloud",
+    "name": "Impossible Cloud",
+    "group": "cloud",
+    "endpoints": [
+      "{region}.storage.impossibleapi.net"
+    ],
+    "endpoint_patterns": [
+      "^(?:https?://)?([a-z0-9](?:[a-z0-9-]*[a-z0-9])?)\\.storage\\.impossibleapi\\.net/?$"
+    ],
+    "regions": [],
+    "default_region": "",
+    "bucket_lookup": "auto",
+    "bucket_names": "dns",
+    "object_lock": "s3",
+    "object_lock_at_creation": false,
+    "min_storage_days": 0,
+    "storage_classes": [],
+    "docs_url": "https://docs.impossiblecloud.com/impossible-cloud-help/impossible-cloud-storage-guide/buckets-and-objects/versioning-and-object-lock",
+    "keys_url": "https://docs.impossiblecloud.com/",
+    "verified_on": "2026-12-03"
+  },
+  {
+    "id": "contabo",
+    "name": "Contabo Object Storage",
+    "group": "cloud",
+    "endpoints": [
+      "{region}.contabostorage.com"
+    ],
+    "endpoint_patterns": [
+      "^(?:https?://)?([a-z0-9](?:[a-z0-9-]*[a-z0-9])?)\\.contabostorage\\.com/?$"
+    ],
+    "regions": [],
+    "default_region": "",
+    "bucket_lookup": "path",
+    "bucket_names": "dns",
+    "object_lock": "s3",
+    "object_lock_at_creation": true,
+    "min_storage_days": 0,
+    "storage_classes": [],
+    "docs_url": "https://docs.contabo.com/docs/storage/object-storage/",
+    "keys_url": "https://docs.contabo.com/docs/storage/object-storage/",
+    "verified_on": "2026-12-03"
+  },
+  {
+    "id": "filebase",
+    "name": "Filebase",
+    "group": "cloud",
+    "endpoints": [
+      "s3.filebase.io"
+    ],
+    "endpoint_patterns": [
+      "^(?:https?://)?s3\\.filebase\\.io/?$"
+    ],
+    "regions": [
+      "auto",
+      "us-east-1"
+    ],
+    "default_region": "auto",
+    "bucket_lookup": "auto",
+    "bucket_names": "no_dots",
+    "object_lock": "none",
+    "object_lock_at_creation": false,
+    "min_storage_days": 0,
+    "storage_classes": [],
+    "docs_url": "https://filebase.com/docs/s3-api/compatibility-matrix",
+    "keys_url": "https://docs.filebase.com/",
+    "verified_on": "2026-12-03"
+  },
+  {
+    "id": "minio",
+    "name": "MinIO",
+    "group": "self_hosted",
+    "endpoints": [],
+    "endpoint_patterns": [],
+    "regions": [],
+    "default_region": "us-east-1",
+    "bucket_lookup": "path",
+    "bucket_names": "",
+    "object_lock": "s3",
+    "object_lock_at_creation": true,
+    "min_storage_days": 0,
+    "storage_classes": [],
+    "docs_url": "https://github.com/minio/minio",
+    "keys_url": "",
+    "verified_on": "2026-12-03"
+  },
+  {
+    "id": "garage",
+    "name": "Garage",
+    "group": "self_hosted",
+    "endpoints": [],
+    "endpoint_patterns": [],
+    "regions": [],
+    "default_region": "garage",
+    "bucket_lookup": "path",
+    "bucket_names": "",
+    "object_lock": "none",
+    "object_lock_at_creation": false,
+    "min_storage_days": 0,
+    "storage_classes": [],
+    "docs_url": "https://garagehq.deuxfleurs.fr/documentation/reference-manual/s3-compatibility/",
+    "keys_url": "",
+    "verified_on": "2026-12-03"
+  },
+  {
+    "id": "seaweedfs",
+    "name": "SeaweedFS",
+    "group": "self_hosted",
+    "endpoints": [],
+    "endpoint_patterns": [],
+    "regions": [],
+    "default_region": "",
+    "bucket_lookup": "path",
+    "bucket_names": "",
+    "object_lock": "s3",
+    "object_lock_at_creation": true,
+    "min_storage_days": 0,
+    "storage_classes": [],
+    "docs_url": "https://github.com/seaweedfs/seaweedfs/wiki/S3-Object-Lock-and-Retention",
+    "keys_url": "",
+    "verified_on": "2026-12-03"
+  },
+  {
+    "id": "ceph",
+    "name": "Ceph RGW",
+    "group": "self_hosted",
+    "endpoints": [],
+    "endpoint_patterns": [],
+    "regions": [],
+    "default_region": "",
+    "bucket_lookup": "path",
+    "bucket_names": "",
+    "object_lock": "s3",
+    "object_lock_at_creation": false,
+    "min_storage_days": 0,
+    "storage_classes": [],
+    "docs_url": "https://docs.ceph.com/en/latest/radosgw/s3/",
+    "keys_url": "",
+    "verified_on": "2026-12-03"
+  },
+  {
+    "id": "other",
+    "name": "Other S3-compatible",
+    "group": "other",
+    "endpoints": [],
+    "endpoint_patterns": [],
+    "regions": [],
+    "default_region": "",
+    "bucket_lookup": "auto",
+    "bucket_names": "",
+    "object_lock": "unknown",
+    "object_lock_at_creation": false,
+    "min_storage_days": 0,
+    "storage_classes": [],
+    "docs_url": "",
+    "keys_url": "",
+    "verified_on": "2026-12-03"
+  }
+]

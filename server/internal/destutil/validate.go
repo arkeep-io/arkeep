@@ -7,6 +7,8 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+
+	"github.com/arkeep-io/arkeep/shared/s3provider"
 )
 
 // ErrRcloneCredentials rejects credentials on an rclone destination. rclone
@@ -27,7 +29,12 @@ func ValidateConfig(destType, config string) error {
 	case "local":
 		return requireFields(cfg, "config", "path")
 	case "s3":
-		return requireFields(cfg, "config", "bucket", "endpoint")
+		if err := requireFields(cfg, "config", "bucket", "endpoint"); err != nil {
+			return err
+		}
+		// Provider preset (endpoint, region, bucket name) and the typed S3
+		// options BuildEnv hands to the agent.
+		return s3provider.CheckConfig(cfg)
 	case "sftp":
 		if err := requireFields(cfg, "config", "host", "user", "path"); err != nil {
 			return err
