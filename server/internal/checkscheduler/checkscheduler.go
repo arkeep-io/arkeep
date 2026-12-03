@@ -382,14 +382,19 @@ func (s *CheckScheduler) start(ctx context.Context, job *db.Job, dest *db.Destin
 }
 
 func (s *CheckScheduler) dispatch(job *db.Job, dest *db.Destination, password string) error {
+	// A check runs on the maintenance agent with its credentials (ADR 0030):
+	// restic replaces and removes its lock file while it runs, which
+	// backup credentials without delete rights cannot do, and a long check
+	// would then fail once the lock goes stale.
+	maintDest := destutil.ForRole(dest, destutil.RoleMaintenance)
 	payload := checkPayload{
 		Destination: destinationPayload{
 			DestinationID: dest.ID.String(),
 			Type:          dest.Type,
-			RepoURL:       destutil.BuildRepoURL(dest),
-			Credentials:   string(dest.Credentials),
-			Config:        dest.Config,
-			Env:           destutil.BuildEnv(dest),
+			RepoURL:       destutil.BuildRepoURL(maintDest),
+			Credentials:   string(maintDest.Credentials),
+			Config:        maintDest.Config,
+			Env:           destutil.BuildEnv(maintDest),
 		},
 		RepoPassword:  password,
 		Mode:          dest.CheckMode,

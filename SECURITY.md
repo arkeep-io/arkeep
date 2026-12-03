@@ -100,6 +100,41 @@ rotate WAL archives and backups according to your own policy.
 If a destination's credentials may have been exposed, rotate them at the storage
 provider; deleting the destination in Arkeep does not invalidate them.
 
+### Delete rights on destinations
+
+Every agent that backs up to a destination receives that destination's credentials. If
+they can delete, an attacker (ransomware, typically) who takes over any one of those
+hosts can delete every snapshot in the repository.
+
+An s3 or rest destination can therefore hold **maintenance credentials** next to its
+credentials ([ADR 0030](docs/adr/0030-keep-delete-rights-on-the-maintenance-agent-with-separate-credentials.md)).
+When they are set, only the destination's maintenance agent receives them, for
+retention sweeps, integrity checks and repairs. Backups, restores and browsing get the
+destination credentials, which can then be credentials that cannot delete. The GUI
+shows which agent holds delete rights.
+
+restic must still be able to delete its own lock files: it replaces its lock every five
+minutes and gives up after 30 minutes when it cannot remove the old one. Give the backup
+credentials write access plus delete on `locks/` only:
+
+- **S3**: a key whose policy allows reading, listing and writing the repository's
+  objects, and `s3:DeleteObject` only on `<prefix>/locks/*`. With versioning (or object
+  lock) on the bucket, a delete only adds a delete marker and the previous version stays
+  recoverable until a lifecycle rule expires it, which also delays the space that prune
+  frees.
+- **rest-server**: run it with `--append-only` for the backup user (deletes are refused
+  except for locks), and a second rest-server on the same data directory without it,
+  reachable from the maintenance agent only. Enter that server's URL in the maintenance
+  credentials.
+- **SFTP and local**: Arkeep cannot split delete rights there. Use a rest-server in
+  front of the storage, or snapshots on the storage itself (ZFS, Btrfs).
+- **rclone**: credentials live in `rclone.conf` on each agent, not in Arkeep. Configure
+  the remote with a key that cannot delete on the backup hosts and with a full key on
+  the maintenance agent, under the same remote name.
+
+Without maintenance credentials every job receives the destination credentials, as in
+earlier releases.
+
 ### Session and token revocation
 
 Arkeep uses two tokens per session:

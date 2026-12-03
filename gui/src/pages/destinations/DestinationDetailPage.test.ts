@@ -74,4 +74,31 @@ describe('DestinationDetailPage', () => {
     const wrapper = await mountAs('user')
     expect(wrapper.find('[data-testid="reset-repository"]').exists()).toBe(false)
   })
+
+  describe('delete rights', () => {
+    const s3 = { ...destination, type: 's3', config: '{"bucket":"b","endpoint":"s3.example.com"}' } as Destination
+
+    it('warns when every backup host receives the only credentials', async () => {
+      const wrapper = await mountAs('user', { ...s3, has_maintenance_credentials: false })
+      expect(wrapper.find('[data-testid="delete-rights-shared"]').exists()).toBe(true)
+    })
+
+    it('names the maintenance agent when it alone has the maintenance credentials', async () => {
+      const wrapper = await mountAs('user', { ...s3, has_maintenance_credentials: true, retention_agent_name: 'vault-host' })
+      const section = wrapper.find('[data-testid="delete-rights"]')
+      expect(section.text()).toContain('Only vault-host, the maintenance agent, receives the maintenance credentials.')
+      expect(wrapper.find('[data-testid="delete-rights-shared"]').exists()).toBe(false)
+    })
+
+    it('says nobody deletes from an append-only destination', async () => {
+      const wrapper = await mountAs('user', { ...s3, append_only: true })
+      expect(wrapper.find('[data-testid="delete-rights"]').text()).toContain('Arkeep never deletes snapshots')
+    })
+
+    it('leaves it to the storage for a local destination', async () => {
+      const wrapper = await mountAs('user')
+      expect(wrapper.find('[data-testid="delete-rights"]').text()).toContain('the storage itself decides who can delete')
+      expect(wrapper.find('[data-testid="delete-rights-shared"]').exists()).toBe(false)
+    })
+  })
 })

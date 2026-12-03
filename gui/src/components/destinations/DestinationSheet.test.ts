@@ -202,6 +202,103 @@ describe('DestinationSheet', () => {
     expect(savedBody()).toBeUndefined()
   })
 
+  describe('maintenance credentials', () => {
+    // fillS3 fills a valid new s3 destination with its backup credentials.
+    async function fillS3(wrapper: Wrapper) {
+      await selectType(wrapper, 's3')
+      await wrapper.find('#dest-name').setValue('Offsite')
+      await wrapper.find('#s3-bucket').setValue('backups')
+      await wrapper.find('#s3-endpoint').setValue('s3.example.com')
+      await wrapper.find('#s3-access-key').setValue('BACKUPKEY')
+      await wrapper.find('#s3-secret-key').setValue('backup-secret')
+      await pickMaintenanceAgent(wrapper)
+    }
+
+    it('warns while the backup credentials are the only ones, and sends the maintenance ones', async () => {
+      const wrapper = await openSheet()
+      await fillS3(wrapper)
+      expect(wrapper.find('[data-testid="backup-can-delete-warning"]').exists()).toBe(true)
+
+      await wrapper.find('#maint-s3-access-key').setValue('MAINTENANCEKEY')
+      await wrapper.find('#maint-s3-secret-key').setValue('maintenance-secret')
+      expect(wrapper.find('[data-testid="backup-can-delete-warning"]').exists()).toBe(false)
+      await submitForm(wrapper)
+
+      const body = savedBody()
+      expect(JSON.parse(String(body?.credentials))).toEqual({ access_key: 'BACKUPKEY', secret_key: 'backup-secret' })
+      expect(JSON.parse(String(body?.maintenance_credentials))).toEqual({ access_key: 'MAINTENANCEKEY', secret_key: 'maintenance-secret' })
+    })
+
+    it('sends none when left blank', async () => {
+      const wrapper = await openSheet()
+      await fillS3(wrapper)
+      await submitForm(wrapper)
+
+      expect(savedBody()).toBeDefined()
+      expect(savedBody()).not.toHaveProperty('maintenance_credentials')
+    })
+
+    it('refuses the backup key and incomplete credentials', async () => {
+      const wrapper = await openSheet()
+      await fillS3(wrapper)
+      await wrapper.find('#maint-s3-access-key').setValue('BACKUPKEY')
+      await submitForm(wrapper)
+
+      expect(wrapper.text()).toContain('Use another key or user than the backup credentials')
+      expect(wrapper.text()).toContain('Secret key is required')
+      expect(savedBody()).toBeUndefined()
+    })
+
+    it('takes a rest user and an optional maintenance server', async () => {
+      const wrapper = await openSheet()
+      await selectType(wrapper, 'rest')
+      await wrapper.find('#dest-name').setValue('Rest')
+      await wrapper.find('#rest-url').setValue('https://rest.example.com:8000/repo')
+      await wrapper.find('#rest-user').setValue('backup')
+      await pickMaintenanceAgent(wrapper)
+      await wrapper.find('#maint-rest-user').setValue('admin')
+      await wrapper.find('#maint-rest-password').setValue('admin-pass')
+      await wrapper.find('#maint-rest-url').setValue('ftp://elsewhere')
+      await submitForm(wrapper)
+      expect(wrapper.text()).toContain('Must be an http or https URL')
+      expect(savedBody()).toBeUndefined()
+
+      await wrapper.find('#maint-rest-url').setValue('https://rest.example.com:8001/repo')
+      await submitForm(wrapper)
+      expect(JSON.parse(String(savedBody()?.maintenance_credentials))).toEqual({
+        user: 'admin', password: 'admin-pass', url: 'https://rest.example.com:8001/repo',
+      })
+    })
+
+    it('is not offered for types without maintenance credentials', async () => {
+      const wrapper = await openSheet()
+      for (const type of ['local', 'sftp', 'rclone']) {
+        await selectType(wrapper, type)
+        expect(wrapper.text()).not.toContain('Maintenance credentials')
+        expect(wrapper.find('[data-testid="backup-can-delete-warning"]').exists()).toBe(false)
+      }
+    })
+
+    it('keeps stored ones when left blank, and removes them on request', async () => {
+      const stored = { ...s3Destination, has_maintenance_credentials: true } as Destination
+      const wrapper = await openSheet(stored)
+      expect(wrapper.find('[data-testid="maintenance-credentials-stored"]').exists()).toBe(true)
+      expect(wrapper.find('[data-testid="backup-can-delete-warning"]').exists()).toBe(false)
+      await submitForm(wrapper)
+      expect(savedBody()).not.toHaveProperty('maintenance_credentials')
+      expect(savedBody()).not.toHaveProperty('remove_maintenance_credentials')
+
+      vi.mocked(api).mockClear()
+      await wrapper.find('[data-testid="remove-maintenance-credentials"]').trigger('click')
+      await wrapper.vm.$nextTick()
+      expect(wrapper.find('#maint-s3-access-key').exists()).toBe(false)
+      expect(wrapper.find('[data-testid="backup-can-delete-warning"]').exists()).toBe(true)
+      await submitForm(wrapper)
+      expect(savedBody()).toMatchObject({ remove_maintenance_credentials: true })
+      expect(savedBody()).not.toHaveProperty('maintenance_credentials')
+    })
+  })
+
   it('updates a destination keeping the stored credentials when left blank', async () => {
     const wrapper = await openSheet(s3Destination)
     await wrapper.find('#dest-name').setValue('Offsite 2')

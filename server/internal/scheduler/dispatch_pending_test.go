@@ -13,18 +13,26 @@ import (
 )
 
 // recordingStream is the StreamJobs stream of an in-process agent that only
-// records the job types it is sent.
+// records the job types and payloads it is sent.
 type recordingStream struct {
 	grpc.ServerStream
-	mu    sync.Mutex
-	types []proto.JobType
+	mu       sync.Mutex
+	types    []proto.JobType
+	payloads [][]byte
 }
 
 func (r *recordingStream) Send(a *proto.JobAssignment) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.types = append(r.types, a.Type)
+	r.payloads = append(r.payloads, a.Payload)
 	return nil
+}
+
+func (r *recordingStream) sentPayloads() [][]byte {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([][]byte(nil), r.payloads...)
 }
 
 func (r *recordingStream) sent() []proto.JobType {
