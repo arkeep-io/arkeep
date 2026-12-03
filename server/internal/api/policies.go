@@ -3,9 +3,11 @@ package api
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -71,6 +73,11 @@ type policyResponse struct {
 	HookPreBackup   string `json:"hook_pre_backup"`
 	HookPostBackup  string `json:"hook_post_backup"`
 	ExcludePatterns string `json:"exclude_patterns"`
+	// ExcludeCaches, ExcludeIfPresent (JSON array) and OneFileSystem map to
+	// restic's --exclude-caches, --exclude-if-present and --one-file-system.
+	ExcludeCaches    bool   `json:"exclude_caches"`
+	ExcludeIfPresent string `json:"exclude_if_present"`
+	OneFileSystem    bool   `json:"one_file_system"`
 	// ResumeInterrupted: resume a backup automatically when the agent reconnects
 	// after having disconnected mid-run.
 	ResumeInterrupted bool                        `json:"resume_interrupted"`
@@ -133,6 +140,9 @@ func policyToResponse(p *db.Policy, destinations []repositories.PolicyDestinatio
 		HookPreBackup:     p.HookPreBackup,
 		HookPostBackup:    p.HookPostBackup,
 		ExcludePatterns:   p.ExcludePatterns,
+		ExcludeCaches:     p.ExcludeCaches,
+		ExcludeIfPresent:  p.ExcludeIfPresent,
+		OneFileSystem:     p.OneFileSystem,
 		ResumeInterrupted: p.ResumeInterrupted,
 		NotifyOnSuccess:   p.NotifyOnSuccess,
 		NotifyOnFailure:   p.NotifyOnFailure,
@@ -262,6 +272,10 @@ type createPolicyRequest struct {
 	HookPreBackup          string `json:"hook_pre_backup"`
 	HookPostBackup         string `json:"hook_post_backup"`
 	ExcludePatterns        string `json:"exclude_patterns"` // JSON array
+	// ExcludeCaches and OneFileSystem are optional: omitted means off.
+	ExcludeCaches    bool   `json:"exclude_caches"`
+	ExcludeIfPresent string `json:"exclude_if_present"` // JSON array of "filename[:header]"
+	OneFileSystem    bool   `json:"one_file_system"`
 	// ResumeInterrupted is optional: omitted means enabled, which is the useful
 	// default for the laptop case this exists for.
 	ResumeInterrupted *bool `json:"resume_interrupted"`
@@ -355,6 +369,9 @@ func (h *PolicyHandler) Create(w http.ResponseWriter, r *http.Request) {
 		HookPreBackup:     req.HookPreBackup,
 		HookPostBackup:    req.HookPostBackup,
 		ExcludePatterns:   normalizeJSONArray(req.ExcludePatterns),
+		ExcludeCaches:     req.ExcludeCaches,
+		ExcludeIfPresent:  normalizeJSONArray(req.ExcludeIfPresent),
+		OneFileSystem:     req.OneFileSystem,
 		ResumeInterrupted: req.ResumeInterrupted == nil || *req.ResumeInterrupted,
 		NotifyOnSuccess:   req.NotifyOnSuccess,
 		NotifyOnFailure:   req.NotifyOnFailure,
@@ -499,6 +516,9 @@ type updatePolicyRequest struct {
 	HookPreBackup     *string                   `json:"hook_pre_backup"`
 	HookPostBackup    *string                   `json:"hook_post_backup"`
 	ExcludePatterns   *string                   `json:"exclude_patterns"`
+	ExcludeCaches     *bool                     `json:"exclude_caches"`
+	ExcludeIfPresent  *string                   `json:"exclude_if_present"`
+	OneFileSystem     *bool                     `json:"one_file_system"`
 	ResumeInterrupted *bool                     `json:"resume_interrupted"`
 	NotifyOnSuccess   *string                   `json:"notify_on_success"`
 	NotifyOnFailure   *string                   `json:"notify_on_failure"`
@@ -647,6 +667,19 @@ func (h *PolicyHandler) Update(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.ExcludePatterns != nil {
 		policy.ExcludePatterns = normalizeJSONArray(*req.ExcludePatterns)
+	}
+	if req.ExcludeCaches != nil {
+		policy.ExcludeCaches = *req.ExcludeCaches
+	}
+	if req.ExcludeIfPresent != nil {
+		if err := validateExcludeIfPresent(*req.ExcludeIfPresent); err != nil {
+			ErrBadRequest(w, "exclude_if_present: "+err.Error())
+			return
+		}
+		policy.ExcludeIfPresent = normalizeJSONArray(*req.ExcludeIfPresent)
+	}
+	if req.OneFileSystem != nil {
+		policy.OneFileSystem = *req.OneFileSystem
 	}
 
 	var dests []db.PolicyDestination // nil leaves the destinations unchanged
@@ -831,6 +864,9 @@ func validateCreatePolicy(req *createPolicyRequest) error {
 	if err := validateHook(req.HookPostBackup); err != nil {
 		return errors.New("hook_post_backup: " + err.Error())
 	}
+	if err := validateExcludeIfPresent(req.ExcludeIfPresent); err != nil {
+		return errors.New("exclude_if_present: " + err.Error())
+	}
 	req.NotifyOnSuccess = cmp.Or(req.NotifyOnSuccess, db.NotifyInherit)
 	if err := validateNotifyOverride(req.NotifyOnSuccess); err != nil {
 		return errors.New("notify_on_success: " + err.Error())
@@ -842,6 +878,26 @@ func validateCreatePolicy(req *createPolicyRequest) error {
 	if req.HealthcheckURL != "" {
 		if err := healthcheck.ValidateURL(req.HealthcheckURL); err != nil {
 			return err
+		}
+	}
+	return nil
+}
+
+// validateExcludeIfPresent checks the exclude_if_present field: empty, or a
+// JSON array of "filename[:header]" entries as restic's --exclude-if-present
+// takes them. restic fails the whole backup on an entry without a file name,
+// so such an entry is refused here rather than on the first run.
+func validateExcludeIfPresent(v string) error {
+	if v == "" {
+		return nil
+	}
+	var entries []string
+	if err := json.Unmarshal([]byte(v), &entries); err != nil {
+		return errors.New("must be a JSON array of strings")
+	}
+	for _, e := range entries {
+		if strings.TrimSpace(e) == "" || strings.HasPrefix(e, ":") {
+			return fmt.Errorf("entry %q has no file name", e)
 		}
 	}
 	return nil
