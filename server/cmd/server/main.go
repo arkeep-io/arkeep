@@ -292,6 +292,9 @@ func run(ctx context.Context, cfg *config) error {
 	// Go runtime and process metrics (from default collectors) are included automatically.
 	m := metrics.New(prometheus.DefaultRegisterer)
 	metrics.RegisterAgentsGauge(prometheus.DefaultRegisterer, agentMgr.ConnectedAgentsCount)
+	if err := metrics.RegisterStateCollector(prometheus.DefaultRegisterer, repositories.NewMetricsRepository(gormDB), logger); err != nil {
+		return fmt.Errorf("failed to register per-policy metrics: %w", err)
+	}
 
 	// --- Recover jobs orphaned by a server restart ---
 	// A job that was running when the process stopped has no stream teardown to
