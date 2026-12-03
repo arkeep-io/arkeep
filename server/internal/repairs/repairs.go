@@ -217,14 +217,17 @@ func (s *Service) close(ctx context.Context, jobID uuid.UUID, msg string) {
 }
 
 func (s *Service) dispatch(job *db.Job, dest *db.Destination, password string, p repair.Params) error {
+	// Repairs remove locks, index files, snapshots and packs: they get the
+	// maintenance credentials when the destination has them (ADR 0030).
+	maintDest := destutil.ForRole(dest, destutil.RoleMaintenance)
 	payload, err := json.Marshal(repairPayload{
 		Destination: destinationPayload{
 			DestinationID: dest.ID.String(),
 			Type:          dest.Type,
-			RepoURL:       destutil.BuildRepoURL(dest),
-			Credentials:   string(dest.Credentials),
-			Config:        dest.Config,
-			Env:           destutil.BuildEnv(dest),
+			RepoURL:       destutil.BuildRepoURL(maintDest),
+			Credentials:   string(maintDest.Credentials),
+			Config:        maintDest.Config,
+			Env:           destutil.BuildEnv(maintDest),
 		},
 		RepoPassword: password,
 		Repair:       p,
