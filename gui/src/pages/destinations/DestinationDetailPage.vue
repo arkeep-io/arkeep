@@ -47,6 +47,7 @@ import { summariseSync } from '@/lib/syncSummary'
 import { lockExplanation, lockLabel } from '@/lib/destinationLocks'
 import { scheduleLabel } from '@/lib/cron'
 import DestinationSheet from '@/components/destinations/DestinationSheet.vue'
+import DestinationDeleteDialog from '@/components/destinations/DestinationDeleteDialog.vue'
 import DestinationRepairSection from '@/components/destinations/DestinationRepairSection.vue'
 import EnabledBadge from '@/components/shared/EnabledBadge.vue'
 import MaintenanceBadge from '@/components/destinations/MaintenanceBadge.vue'
@@ -88,7 +89,6 @@ const jobsLoading = ref(true)
 
 const editSheetOpen = ref(false)
 const deleteDialogOpen = ref(false)
-const deleteLoading = ref(false)
 const triggerLoading = ref(false)
 const checkLoading = ref(false)
 const syncLoading = ref(false)
@@ -217,19 +217,6 @@ async function confirmResetRepository() {
     } finally {
         resetRepoLoading.value = false
         resetRepoDialogOpen.value = false
-    }
-}
-
-async function confirmDelete() {
-    deleteLoading.value = true
-    try {
-        await api(`/api/v1/destinations/${destinationId}`, { method: 'DELETE' })
-        router.push('/destinations')
-    } catch (e: any) {
-        error.value = apiErrorMessage(e, t('destinationDetail.deleteFailed'))
-    } finally {
-        deleteLoading.value = false
-        deleteDialogOpen.value = false
     }
 }
 
@@ -652,23 +639,6 @@ useLiveRefresh((c) => c.type === 'jobs' || (c.type === 'destinations' && (c.id =
     </AlertDialog>
 
     <!-- Delete dialog -->
-    <AlertDialog :open="deleteDialogOpen" @update:open="deleteDialogOpen = $event">
-        <AlertDialogContent>
-            <AlertDialogHeader>
-                <AlertDialogTitle>{{ t('destinations.deleteTitle') }}</AlertDialogTitle>
-                <AlertDialogDescription>
-                    <span v-if="destination">
-                        {{ t('destinations.deleteBody', { name: destination.name }) }}
-                    </span>
-                </AlertDialogDescription>
-            </AlertDialogHeader>
-            <AlertDialogFooter>
-                <AlertDialogCancel :disabled="deleteLoading">{{ t('common.cancel') }}</AlertDialogCancel>
-                <AlertDialogAction class="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-                    :disabled="deleteLoading" @click="confirmDelete">
-                    {{ deleteLoading ? t('destinations.deleting') : t('common.delete') }}
-                </AlertDialogAction>
-            </AlertDialogFooter>
-        </AlertDialogContent>
-    </AlertDialog>
+    <DestinationDeleteDialog :open="deleteDialogOpen" :destination="destination"
+        @update:open="deleteDialogOpen = $event" @deleted="router.push('/destinations')" />
 </template>
