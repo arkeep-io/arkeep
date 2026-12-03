@@ -61,6 +61,13 @@ type backupPayload struct {
 	Tags            []string               `json:"tags"`
 	ExcludePatterns []string               `json:"exclude_patterns"`
 	CommandSources  []commandSourcePayload `json:"command_sources"`
+	// ExcludeCaches, ExcludeIfPresent and OneFileSystem are the policy's
+	// restic --exclude-caches, --exclude-if-present and --one-file-system.
+	// Omitted when unset, so the payload of a policy without them is
+	// unchanged.
+	ExcludeCaches    bool     `json:"exclude_caches,omitempty"`
+	ExcludeIfPresent []string `json:"exclude_if_present,omitempty"`
+	OneFileSystem    bool     `json:"one_file_system,omitempty"`
 }
 
 // destinationPayload carries the resolved details of a single backup target.
@@ -841,25 +848,21 @@ func (s *Scheduler) startBackup(ctx context.Context, job *db.Job, policy *db.Pol
 		})
 	}
 
-	var excludePatterns []string
-	if policy.ExcludePatterns != "" && policy.ExcludePatterns != "[]" {
-		if err := json.Unmarshal([]byte(policy.ExcludePatterns), &excludePatterns); err != nil {
-			s.logger.Warn("failed to parse exclude_patterns, ignoring",
-				zap.String("policy_id", policy.ID.String()),
-				zap.Error(err),
-			)
-		}
-	}
+	excludePatterns := s.policyStringList(policy, "exclude_patterns", policy.ExcludePatterns)
+	excludeIfPresent := s.policyStringList(policy, "exclude_if_present", policy.ExcludeIfPresent)
 
 	payload := backupPayload{
-		Sources:         sourcesFlat,
-		RepoPassword:    string(policy.RepoPassword), // decrypted
-		Destinations:    destPayloads,
-		HookPreBackup:   policy.HookPreBackup,
-		HookPostBackup:  policy.HookPostBackup,
-		Tags:            []string{fmt.Sprintf("policy:%s", policy.ID.String())},
-		ExcludePatterns: excludePatterns,
-		CommandSources:  cmdPayloads,
+		Sources:          sourcesFlat,
+		RepoPassword:     string(policy.RepoPassword), // decrypted
+		Destinations:     destPayloads,
+		HookPreBackup:    policy.HookPreBackup,
+		HookPostBackup:   policy.HookPostBackup,
+		Tags:             []string{fmt.Sprintf("policy:%s", policy.ID.String())},
+		ExcludePatterns:  excludePatterns,
+		CommandSources:   cmdPayloads,
+		ExcludeCaches:    policy.ExcludeCaches,
+		ExcludeIfPresent: excludeIfPresent,
+		OneFileSystem:    policy.OneFileSystem,
 	}
 
 	payloadBytes, err := json.Marshal(payload)
@@ -895,4 +898,22 @@ func (s *Scheduler) startBackup(ctx context.Context, job *db.Job, policy *db.Pol
 		zap.Int("destinations", len(destPayloads)),
 	)
 	return nil
+}
+
+// policyStringList decodes one of a policy's JSON-array columns (field names
+// it in the log). An unreadable value is logged and ignored rather than
+// failing the backup, as exclude_patterns always was.
+func (s *Scheduler) policyStringList(policy *db.Policy, field, raw string) []string {
+	if raw == "" || raw == "[]" {
+		return nil
+	}
+	var out []string
+	if err := json.Unmarshal([]byte(raw), &out); err != nil {
+		s.logger.Warn("failed to parse "+field+", ignoring",
+			zap.String("policy_id", policy.ID.String()),
+			zap.Error(err),
+		)
+		return nil
+	}
+	return out
 }

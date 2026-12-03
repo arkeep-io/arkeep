@@ -367,6 +367,17 @@ type Policy struct {
 	HookPreBackup   string          `gorm:"type:text;default:''"`   // shell command, optional
 	HookPostBackup  string          `gorm:"type:text;default:''"`   // shell command, optional
 	ExcludePatterns string          `gorm:"type:text;default:'[]'"` // JSON array of --exclude patterns
+	// ExcludeCaches skips directories tagged with a CACHEDIR.TAG file
+	// (restic --exclude-caches).
+	ExcludeCaches bool `gorm:"not null"`
+	// ExcludeIfPresent is a JSON array of "filename[:header]" entries, each
+	// passed as restic --exclude-if-present: a directory holding such a file
+	// is skipped.
+	ExcludeIfPresent string `gorm:"type:text;not null;default:'[]'"`
+	// OneFileSystem keeps the backup on the file systems its sources are on
+	// (restic --one-file-system). restic does not support it on Windows, where
+	// the agent leaves it out.
+	OneFileSystem bool `gorm:"not null"`
 	// ResumeInterrupted enables automatic resume of a backup whose agent
 	// disconnected mid-run. New policies default to true — restic reuses the
 	// packs already uploaded, so resuming only transfers what is missing.
