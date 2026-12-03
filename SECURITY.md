@@ -172,25 +172,38 @@ is not the account owner.
 
 ### API tokens
 
-Users can create API tokens on their profile for programs that read the API, such as a
-Home Assistant integration (ADR 0027).
+Users can create API tokens on their profile for programs that use the API, such as a
+Home Assistant integration or an Ansible playbook (ADR 0027, scopes in ADR 0030).
 
-- A token is read-only: it authenticates `GET` requests with the rights of the `user`
-  role, whatever its owner's role. Any other request made with it is refused.
+- A token has a scope, chosen at creation:
+  - `read` (the default, and the only scope a `user` can create) authenticates `GET`
+    requests with the rights of the `user` role, whatever its owner's role. Any other
+    request made with it is refused.
+  - `operate` also runs policies, retention sweeps, checks and snapshot syncs, and
+    cancels jobs, with its owner's role. It changes no configuration.
+  - `write` also changes agents, destinations, policies, snapshots and settings, with its
+    owner's role.
+  Only an administrator can create an `operate` or `write` token, and such a token acts
+  as `read` while its owner is not an administrator.
+- No token, whatever its scope, can manage accounts or credentials: API tokens, users and
+  their passwords, two-factor authentication, the profile, OIDC providers and SMTP
+  settings take a session.
 - Only its SHA-256 hash is stored; the token is shown once, at creation.
 - It stops working when it expires, when it is revoked, and while its owner is disabled.
   Users revoke their own tokens on their profile; admins revoke anyone's under
-  **Settings → API Tokens**. Creating and revoking a token are audited.
+  **Settings → API Tokens**. Creating and revoking a token are audited, and so is every
+  change made with a token: the audit log records which token made it.
 - An administrator's Set password, a password reset by email, an administrator's
   two-factor reset and an OIDC login refused by the allowed groups revoke every token of
   the user, as they end every session: a token created with a stolen session does not
   outlive the clean-up. A password change from the profile keeps them.
 - A token is not bound to the OIDC session lifetime (`session_max_hours`): to cut the
   access of an OIDC user at once, disable the user in Arkeep.
-- A token cannot list, create or revoke tokens.
 
-Treat a token like a password for read access: it can read everything the `user` role
-can, job logs included.
+Treat a `read` token like a password for read access: it can read everything the `user`
+role can, job logs included. Treat an `operate` token like an administrator's read
+access, and a `write` token like an administrator's password: it can add a policy whose
+hooks run commands on an agent. Give tokens an expiry and the smallest scope that works.
 
 ### Passwords set by an administrator
 
