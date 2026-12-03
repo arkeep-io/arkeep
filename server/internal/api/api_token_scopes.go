@@ -116,3 +116,17 @@ func auditAPITokenWrites(repo repositories.AuditRepository, logger *zap.Logger) 
 		})
 	}
 }
+
+// refuseTokenCredentialChange refuses, with 403 api_token_forbidden, a request
+// made with an API token that sets a destination's credentials (ADR 0030).
+// Like accounts, credentials take a session only: a token that could set them
+// could point the backups at storage someone else controls, or plant
+// credentials that outlive its own revocation. A token may still change the
+// destination's other fields. It reports whether it refused the request.
+func refuseTokenCredentialChange(w http.ResponseWriter, r *http.Request, setsCredentials bool) bool {
+	if !setsCredentials || apiTokenFromCtx(r.Context()) == nil {
+		return false
+	}
+	errJSON(w, http.StatusForbidden, "API tokens cannot set a destination's credentials: it needs a session", "api_token_forbidden")
+	return true
+}

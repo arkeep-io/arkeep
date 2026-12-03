@@ -72,6 +72,13 @@ Instead:
   enrollment, OIDC providers, and SMTP, which carries password reset links.
   A token that reached them could create an account, take one over or
   redirect a reset link, and so outlive its own revocation.
+- **A destination's credentials take a session only too.** A `write` token
+  may create and update destinations, but a create or update that carries
+  credentials (non-blank values in `credentials`) is refused with 403
+  `api_token_forbidden`. Blank credentials keep the stored ones, so a token
+  can still rename a destination, change its schedules or turn it off. A token
+  that could set credentials could send the backups to storage someone else
+  controls, or plant credentials that outlive the token.
 - **Every change made with a token is in the audit log.** An entry written
   while serving a token's request records the token (`api_token_id`, and
   `api_token_name` as it was then, migration 000053). A request other than
@@ -82,7 +89,8 @@ Instead:
   GUI shows "via API token" next to the user.
 - Refusals are 403 with a code: `api_token_read_only` for a `read` token
   (unchanged), `api_token_scope` for an `operate` token on a route that needs
-  `write`, `api_token_forbidden` on a route that takes a session only.
+  `write`, `api_token_forbidden` on a route that takes a session only and on
+  a request that sets a destination's credentials.
 - The GUI asks for the scope when a token is created, offers `operate` and
   `write` to admins only, and says what each scope may do. The profile and
   Settings → API Tokens show each token's scope.

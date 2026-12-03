@@ -618,3 +618,57 @@ func TestAPITokens_DemotedOwner(t *testing.T) {
 	_ = resp.Body.Close()
 	assertStatus(t, resp, http.StatusOK)
 }
+
+// TestAPITokens_DestinationCredentialsTakeASession checks that no API token,
+// whatever its scope, sets a destination's credentials (ADR 0030), while a
+// write token still creates destinations without credentials and changes the
+// other fields of one that has them, and a session still sets them.
+func TestAPITokens_DestinationCredentialsTakeASession(t *testing.T) {
+	e := newTestEnv(t)
+	adminID := createDBUser(t, e.deps, "admin@test.local", "admin")
+	write := createAPIToken(t, e, adminID, "admin", map[string]any{"name": "ansible", "scope": "write"})
+	session := e.tokenForUser(t, adminID, "admin")
+	s3 := map[string]any{
+		"name": "offsite", "type": "s3",
+		"config":      `{"bucket":"b","endpoint":"s3.example.com"}`,
+		"credentials": `{"access_key":"a","secret_key":"s"}`,
+	}
+
+	// Create: with credentials needs a session, without them a token will do.
+	assertErrorCode(t, e.post(t, "/api/v1/destinations", write.Token, s3), http.StatusForbidden, "api_token_forbidden")
+	resp := e.post(t, "/api/v1/destinations", write.Token, map[string]any{
+		"name": "nas", "type": "local", "config": `{"path":"/mnt/backups"}`,
+	})
+	_ = resp.Body.Close()
+	assertStatus(t, resp, http.StatusCreated)
+	resp = e.post(t, "/api/v1/destinations", session, s3)
+	assertStatus(t, resp, http.StatusCreated)
+	var created struct {
+		ID string `json:"id"`
+	}
+	decodeData(t, resp, &created)
+	path := "/api/v1/destinations/" + created.ID
+
+	// Update: new credentials need a session; blank ones keep the stored
+	// credentials and change nothing, so a token may send them.
+	assertErrorCode(t, e.patch(t, path, write.Token, map[string]any{"credentials": `{"access_key":"b","secret_key":"t"}`}),
+		http.StatusForbidden, "api_token_forbidden")
+	for _, body := range []map[string]any{
+		{"name": "offsite-renamed"},
+		{"name": "offsite-2", "credentials": `{"access_key":"","secret_key":""}`},
+	} {
+		resp = e.patch(t, path, write.Token, body)
+		_ = resp.Body.Close()
+		assertStatus(t, resp, http.StatusOK)
+	}
+	stored, err := e.deps.dests.GetByID(context.Background(), uuid.MustParse(created.ID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.Name != "offsite-2" || string(stored.Credentials) != `{"access_key":"a","secret_key":"s"}` {
+		t.Errorf("after token updates: name %q, credentials changed: %v", stored.Name, string(stored.Credentials) != `{"access_key":"a","secret_key":"s"}`)
+	}
+	resp = e.patch(t, path, session, map[string]any{"credentials": `{"access_key":"b","secret_key":"t"}`})
+	_ = resp.Body.Close()
+	assertStatus(t, resp, http.StatusOK)
+}
