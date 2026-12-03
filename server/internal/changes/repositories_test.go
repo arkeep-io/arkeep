@@ -61,6 +61,9 @@ func (f fakePolicies) UpdateSchedule(context.Context, uuid.UUID, time.Time, time
 	return f.err
 }
 func (f fakePolicies) UpdateNextRunAt(context.Context, uuid.UUID, time.Time) error { return f.err }
+func (f fakePolicies) SetStaleSince(context.Context, uuid.UUID, *time.Time) (bool, error) {
+	return f.done, f.err
+}
 func (f fakePolicies) CreateWithDestinations(context.Context, *db.Policy, []db.PolicyDestination) error {
 	return f.err
 }
@@ -90,6 +93,9 @@ func (f fakeDestinations) ResetRepoInitialized(context.Context, uuid.UUID) error
 func (f fakeDestinations) Delete(context.Context, uuid.UUID) error               { return f.err }
 func (f fakeDestinations) UpdateLastCheck(context.Context, uuid.UUID, uuid.UUID, string, time.Time) error {
 	return f.err
+}
+func (f fakeDestinations) SetStaleSince(context.Context, uuid.UUID, string, *time.Time) (bool, error) {
+	return f.done, f.err
 }
 func (f fakeDestinations) TryAcquireBusyAll(context.Context, []uuid.UUID, uuid.UUID, string) (bool, error) {
 	return f.done, f.err
@@ -204,6 +210,7 @@ func TestDecorators(t *testing.T) {
 			{name: "Delete", call: func() error { return policies.Delete(ctx, id) }, id: id.String()},
 			{name: "UpdateSchedule", call: func() error { return policies.UpdateSchedule(ctx, id, now, now) }, id: id.String()},
 			{name: "UpdateNextRunAt", call: func() error { return policies.UpdateNextRunAt(ctx, id, now) }, id: id.String()},
+			{name: "SetStaleSince", call: func() error { return ignore(policies.SetStaleSince(ctx, id, &now)) }, id: id.String(), reports: true},
 			{name: "CreateWithDestinations", call: func() error { return policies.CreateWithDestinations(ctx, &db.Policy{Base: db.Base{ID: id}}, nil) }, id: id.String()},
 			{name: "UpdateWithDestinations", call: func() error { return policies.UpdateWithDestinations(ctx, &db.Policy{Base: db.Base{ID: id}}, nil) }, id: id.String()},
 			{name: "AddDestination", call: func() error { return policies.AddDestination(ctx, &db.PolicyDestination{PolicyID: id}) }, id: id.String()},
@@ -218,6 +225,7 @@ func TestDecorators(t *testing.T) {
 			{name: "ResetRepoInitialized", call: func() error { return destinations.ResetRepoInitialized(ctx, id) }, id: id.String()},
 			{name: "Delete", call: func() error { return destinations.Delete(ctx, id) }, id: id.String()},
 			{name: "UpdateLastCheck", call: func() error { return destinations.UpdateLastCheck(ctx, id, other, "succeeded", now) }, id: id.String()},
+			{name: "SetStaleSince", call: func() error { return ignore(destinations.SetStaleSince(ctx, id, db.StaleKindCheck, nil)) }, id: id.String(), reports: true},
 			{name: "TryAcquireBusyAll one", call: func() error { return ignore(destinations.TryAcquireBusyAll(ctx, []uuid.UUID{id}, other, "backup")) }, id: id.String(), reports: true},
 			{name: "TryAcquireBusyAll several", call: func() error {
 				return ignore(destinations.TryAcquireBusyAll(ctx, []uuid.UUID{id, other}, other, "backup"))

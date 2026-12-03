@@ -198,6 +198,17 @@ export interface Destination {
   last_check_at: string // RFC3339, '' if never
   last_check_status: '' | 'succeeded' | 'failed'
   last_check_job_id: string
+  // Staleness alerts of retention and the check (-1 automatic, 0 off, else
+  // hours), the limits in effect (0 = not watched) and the current breaches
+  // ('' if none). The Healthchecks.io ping URLs are '' for non-admins.
+  retention_stale_after_hours: number
+  retention_stale_limit_hours: number
+  retention_stale_since: string
+  check_stale_after_hours: number
+  check_stale_limit_hours: number
+  check_stale_since: string
+  retention_healthcheck_url: string
+  check_healthcheck_url: string
   // policy_count: how many live policies write to this destination — backs
   // the "already used by N other policies" notice in the policy editor's
   // destination picker.
@@ -265,6 +276,12 @@ export interface Policy {
   notify_on_failure: NotifyOverride
   // Healthchecks.io ping URL; empty = no pings. Only admins may change it.
   healthcheck_url: string
+  // Staleness alert: -1 automatic (from the schedule), 0 off, else hours.
+  // stale_limit_hours is the limit in effect (0 = not watched) and
+  // stale_since when the current breach was reported (null if none).
+  stale_after_hours: number
+  stale_limit_hours: number
+  stale_since: string | null
   destinations: PolicyDestination[]
   last_run_at: string | null
   next_run_at: string | null
@@ -457,7 +474,7 @@ export interface SnapshotSummary {
 // GET /api/v1/notifications.
 export interface Notification {
   id: string
-  type: string       // "job_success" | "job_failure" | "agent_offline"
+  type: string       // "job_success" | "job_failure" | "agent_offline" | "policy_stale" | ...
   title: string
   body: string
   payload: string    // JSON string with extra event context

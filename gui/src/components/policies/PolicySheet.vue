@@ -14,6 +14,7 @@ import {
   FieldLabel,
 } from '@/components/ui/field'
 import CronHint from '@/components/shared/CronHint.vue'
+import StaleAlertField from '@/components/shared/StaleAlertField.vue'
 import { AsyncCombobox } from '@/components/ui/async-combobox'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -58,6 +59,7 @@ import { useI18n } from 'vue-i18n'
 import { useDebounceFn } from '@vueuse/core'
 import * as z from 'zod'
 import { integerInRange, isHttpURL, MAX_HOOK_TIMEOUT_SECS, MIN_REPO_PASSWORD_LENGTH } from '@/lib/validation'
+import { staleAfterHours, staleHours, staleHoursRule, staleMode, type StaleMode } from '@/lib/staleness'
 
 const authStore = useAuthStore()
 const { t } = useI18n()
@@ -280,7 +282,14 @@ const schema = z.object({
   notify_on_success: z.enum(['inherit', 'always', 'never']),
   notify_on_failure: z.enum(['inherit', 'always', 'never']),
   healthcheck_url: z.string().trim().refine(v => v === '' || isHttpURL(v), { error: () => t('policySheet.validation.httpUrl') }),
+  stale_mode: z.enum(['auto', 'custom', 'off']),
+  // Checked in superRefine, only for a custom limit.
+  stale_hours: z.unknown(),
 }).superRefine((data, ctx) => {
+  if (data.stale_mode === 'custom') {
+    const result = staleHoursRule.safeParse(data.stale_hours)
+    if (!result.success) ctx.addIssue({ code: 'custom', path: ['stale_hours'], message: result.error.issues[0]!.message })
+  }
   // A docker-volume row keeps its ticked volumes outside the form values
   // (selectedVolumes); a name typed in the manual fallback input is its path.
   data.sources.forEach((s, idx) => {
@@ -583,6 +592,10 @@ async function sendTestPing() {
   }
 }
 
+// Staleness alert: no successful backup for too long.
+const { value: staleModeValue } = useField<StaleMode>('stale_mode')
+const { value: staleHoursValue, errorMessage: staleHoursError } = useField<number | string>('stale_hours')
+
 const NOTIFY_OVERRIDE_OPTIONS: { value: NotifyOverride; labelKey: string }[] = [
   { value: 'inherit', labelKey: 'policySheet.notifyInherit' },
   { value: 'always', labelKey: 'policySheet.notifyAlways' },
@@ -611,6 +624,8 @@ function defaultValues(): FormValues {
     notify_on_success: 'inherit',
     notify_on_failure: 'inherit',
     healthcheck_url: '',
+    stale_mode: 'auto' as StaleMode,
+    stale_hours: 24 as number | string,
   }
 }
 
@@ -775,6 +790,8 @@ function populateForm(p: Policy, asClone = false) {
     notify_on_success: p.notify_on_success,
     notify_on_failure: p.notify_on_failure,
     healthcheck_url: p.healthcheck_url ?? '',
+    stale_mode: staleMode(p.stale_after_hours),
+    stale_hours: staleHours(p.stale_after_hours),
   } as unknown as FormValues)
 
   const match = SCHEDULE_PRESETS.value.find(s => s.value === p.schedule)
@@ -848,6 +865,7 @@ const onSubmit = handleSubmit(async (values) => {
       resume_interrupted: values.resume_interrupted,
       notify_on_success: values.notify_on_success,
       notify_on_failure: values.notify_on_failure,
+      stale_after_hours: staleAfterHours(values.stale_mode, values.stale_hours as number | string),
     }
     // Admin only on the server. Non-admins leave it out, so editing or cloning
     // a policy whose URL an admin set doesn't get refused.
@@ -1509,6 +1527,14 @@ function onOpenChange(value: boolean) {
               </Select>
             </div>
           </div>
+
+          <Separator />
+
+          <!-- Staleness alert -->
+          <StaleAlertField id="policy-stale" v-model:mode="staleModeValue" v-model:hours="staleHoursValue"
+            :label="t('policySheet.staleAlert')" :help="t('policySheet.staleAlertHelp')"
+            :limit-hours="isEdit && props.policy?.stale_after_hours === -1 ? props.policy?.stale_limit_hours : undefined"
+            :error="staleHoursError" />
 
           <Separator />
 
