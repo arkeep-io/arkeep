@@ -97,7 +97,8 @@ type APIToken struct {
 	// Hint is the start of the raw token ("ark_" and a few characters), kept
 	// so a user can tell their tokens apart. It is not enough to guess one.
 	Hint string `gorm:"not null"`
-	// Scope is "read", the only scope so far.
+	// Scope is "read", "operate" or "write" (ADR 0030): what the token may
+	// do, capped at each request by its owner's role.
 	Scope      string `gorm:"not null;default:'read'"`
 	ExpiresAt  *time.Time
 	LastUsedAt *time.Time
@@ -648,6 +649,11 @@ type AuditLog struct {
 	ResourceID   string    `gorm:"type:text;not null;default:''"`
 	Details      string    `gorm:"type:text;not null;default:'{}'"` // JSON
 	IPAddress    string    `gorm:"not null;default:''"`
+	// APITokenID and APITokenName identify the API token the request was
+	// made with (ADR 0030); nil and '' for a session. The name is the one the
+	// token had then, kept after the token is revoked.
+	APITokenID   *uuid.UUID `gorm:"type:text;index"`
+	APITokenName string     `gorm:"not null;default:''"`
 }
 
 // BeforeCreate generates a UUID v7 for new audit records (no UpdatedAt — append-only).

@@ -11,6 +11,7 @@ import {
     Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
 } from '@/components/ui/table'
 import ApiTokenRevokeDialog from '@/components/users/ApiTokenRevokeDialog.vue'
+import { Badge } from '@/components/ui/badge'
 import { AlertCircle, KeyRound } from '@lucide/vue'
 import { api, apiErrorMessage } from '@/services/api'
 import { formatDate } from '@/lib/jobUtils'
@@ -67,9 +68,9 @@ function isExpired(t: ApiToken): boolean {
             <Table>
                 <TableHeader>
                     <TableRow>
-                        <TableHead>{{ t('apiTokens.page.colUser') }}</TableHead>
                         <TableHead>{{ t('common.name') }}</TableHead>
                         <TableHead>{{ t('apiTokens.page.colToken') }}</TableHead>
+                        <TableHead>{{ t('apiTokens.colScope') }}</TableHead>
                         <TableHead>{{ t('apiTokens.colCreated') }}</TableHead>
                         <TableHead>{{ t('apiTokens.colLastUsed') }}</TableHead>
                         <TableHead>{{ t('apiTokens.colExpires') }}</TableHead>
@@ -96,14 +97,21 @@ function isExpired(t: ApiToken): boolean {
                     </TableRow>
                     <template v-else>
                         <TableRow v-for="token in tokens" :key="token.id">
-                            <TableCell class="text-sm">{{ token.user_email }}</TableCell>
-                            <TableCell class="text-sm font-medium">{{ token.name }}</TableCell>
+                            <!-- The owner sits under the name, as on the users page, so every
+                                 column and the revoke action fit beside the settings menu. -->
+                            <TableCell class="min-w-40 whitespace-normal">
+                                <p class="text-sm font-medium">{{ token.name }}</p>
+                                <p class="mt-0.5 text-xs text-muted-foreground wrap-anywhere" data-testid="api-token-owner">{{ token.user_email }}</p>
+                            </TableCell>
                             <TableCell><code class="text-xs">{{ token.hint }}…</code></TableCell>
-                            <TableCell class="text-sm text-muted-foreground whitespace-nowrap">{{ formatDate(token.created_at) }}</TableCell>
-                            <TableCell class="text-sm text-muted-foreground whitespace-nowrap">
+                            <TableCell>
+                                <Badge variant="outline" data-testid="api-token-scope">{{ t(`apiTokens.scope.${token.scope}`) }}</Badge>
+                            </TableCell>
+                            <TableCell class="text-sm text-muted-foreground whitespace-normal">{{ formatDate(token.created_at) }}</TableCell>
+                            <TableCell class="text-sm text-muted-foreground whitespace-normal">
                                 {{ token.last_used_at ? formatDate(token.last_used_at) : t('apiTokens.never') }}
                             </TableCell>
-                            <TableCell class="text-sm whitespace-nowrap"
+                            <TableCell class="text-sm whitespace-normal"
                                 :class="isExpired(token) ? 'text-destructive' : 'text-muted-foreground'">
                                 {{ token.expires_at ? (isExpired(token) ? t('apiTokens.expiredPrefix') : '') + formatDate(token.expires_at) : t('apiTokens.never') }}
                             </TableCell>
