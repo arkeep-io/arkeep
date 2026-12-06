@@ -1515,6 +1515,22 @@ func killAndWait(cmd *exec.Cmd) {
 	_ = cmd.Wait()
 }
 
+// quoteRcloneProgram quotes the rclone path for restic's "rclone.program"
+// option. restic splits that option like a shell command line, and outside
+// quotes it treats whitespace and backslashes as separators. An unquoted
+// Windows path such as C:\ProgramData\Arkeep\bin\rclone.exe therefore becomes
+// the program "C:", and every rclone or SFTP destination fails with:
+// exec: "C:": executable file not found in %PATH%.
+// Inside quotes restic keeps backslashes and spaces, so the path stays whole
+// on every platform. Single quotes are the fallback for a path that contains
+// a double quote.
+func quoteRcloneProgram(bin string) string {
+	if strings.Contains(bin, `"`) {
+		return "'" + bin + "'"
+	}
+	return `"` + bin + `"`
+}
+
 // buildCmd constructs the exec.Cmd for a restic invocation.
 // It sets RESTIC_REPOSITORY, RESTIC_PASSWORD, and any backend-specific
 // environment variables from dest.Env. For rclone destinations it also
@@ -1528,7 +1544,7 @@ func (w *Wrapper) buildCmd(ctx context.Context, dest Destination, args []string)
 	// SFTP destinations are also routed through rclone, so key off the repo URL
 	// prefix rather than the destination type.
 	if strings.HasPrefix(dest.RepoURL, "rclone:") {
-		args = append([]string{"-o", "rclone.program=" + w.rcloneBin}, args...)
+		args = append([]string{"-o", "rclone.program=" + quoteRcloneProgram(w.rcloneBin)}, args...)
 	}
 
 	cmd := exec.CommandContext(ctx, w.resticBin, args...)
