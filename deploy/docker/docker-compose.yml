@@ -10,7 +10,7 @@
 
 services:
   server:
-    image: arkeepio/arkeep-server:v0.13.0
+    image: arkeepio/arkeep-server:v0.13.2
     container_name: arkeep-server
     restart: unless-stopped
     ports:
