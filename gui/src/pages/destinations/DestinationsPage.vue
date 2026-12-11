@@ -56,6 +56,8 @@ import { useAuthStore } from '@/stores/auth'
 import type { Destination, ApiResponse } from '@/types'
 import DestinationSheet from '@/components/destinations/DestinationSheet.vue'
 import ImportSnapshotsDialog from '@/components/destinations/ImportSnapshotsDialog.vue'
+import EnabledBadge from '@/components/shared/EnabledBadge.vue'
+import MaintenanceBadge from '@/components/destinations/MaintenanceBadge.vue'
 
 interface DestinationListResponse {
   items: Destination[]
@@ -123,14 +125,6 @@ function typeIcon(type: string) {
 function typeLabel(type: string): string {
   const key = `destinations.type.${type}`
   return te(key) ? t(key) : type
-}
-
-// maintenanceTitle: since when, and by whom, the destination is in maintenance.
-function maintenanceTitle(dest: Destination): string {
-  const m = dest.maintenance
-  if (!m) return ''
-  const since = formatDate(m.since)
-  return m.by ? t('repair.maintenance.sinceWithBy', { since, by: m.by }) : t('repair.maintenance.since', { since })
 }
 
 function formatBytes(bytes: number): string {
@@ -373,16 +367,10 @@ useLiveRefresh(['destinations', 'policies', 'jobs'], fetchDestinations)
               </TableCell>
               <TableCell>
                 <div class="flex items-center gap-2">
-                  <Badge :variant="dest.enabled ? 'default' : 'secondary'">
-                    {{ dest.enabled ? t('common.enabled') : t('common.disabled') }}
-                  </Badge>
+                  <EnabledBadge :enabled="dest.enabled" />
                   <!-- Maintenance mode (ADR 0026): no job can claim the
                        destination, whether enabled or not. -->
-                  <Badge v-if="dest.maintenance" variant="outline" data-testid="maintenance-badge"
-                    class="text-xs font-normal border-amber-500/40 text-amber-600 dark:text-amber-400"
-                    :title="maintenanceTitle(dest)">
-                    {{ dest.maintenance.effective ? t('repair.badge.inMaintenance') : t('repair.badge.entering') }}
-                  </Badge>
+                  <MaintenanceBadge v-if="dest.maintenance" :maintenance="dest.maintenance" class="text-xs font-normal" />
                   <!-- Destination locks: the jobs holding the repository; links
                        to the oldest one (issues #290, #319). -->
                   <RouterLink v-if="dest.locks.length" :to="{ name: 'job-detail', params: { id: dest.locks[0].job_id } }"

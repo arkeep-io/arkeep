@@ -663,7 +663,6 @@ const en = {
     notScheduled: 'Not scheduled',
     repoSize: 'Repo Size',
     retentionSchedule: 'Retention Schedule',
-    inMaintenance: 'In maintenance',
     created: 'Created',
     retention: 'Retention',
     appendOnlyWarning:
