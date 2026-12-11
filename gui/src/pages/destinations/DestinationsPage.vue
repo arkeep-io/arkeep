@@ -125,6 +125,14 @@ function typeLabel(type: string): string {
   return te(key) ? t(key) : type
 }
 
+// maintenanceTitle: since when, and by whom, the destination is in maintenance.
+function maintenanceTitle(dest: Destination): string {
+  const m = dest.maintenance
+  if (!m) return ''
+  const since = formatDate(m.since)
+  return m.by ? t('repair.maintenance.sinceWithBy', { since, by: m.by }) : t('repair.maintenance.since', { since })
+}
+
 function formatBytes(bytes: number): string {
   if (bytes === 0) return '—'
   const k = 1024
@@ -367,6 +375,13 @@ useLiveRefresh(['destinations', 'policies', 'jobs'], fetchDestinations)
                 <div class="flex items-center gap-2">
                   <Badge :variant="dest.enabled ? 'default' : 'secondary'">
                     {{ dest.enabled ? t('common.enabled') : t('common.disabled') }}
+                  </Badge>
+                  <!-- Maintenance mode (ADR 0026): no job can claim the
+                       destination, whether enabled or not. -->
+                  <Badge v-if="dest.maintenance" variant="outline" data-testid="maintenance-badge"
+                    class="text-xs font-normal border-amber-500/40 text-amber-600 dark:text-amber-400"
+                    :title="maintenanceTitle(dest)">
+                    {{ dest.maintenance.effective ? t('repair.badge.inMaintenance') : t('repair.badge.entering') }}
                   </Badge>
                   <!-- Destination locks: the jobs holding the repository; links
                        to the oldest one (issues #290, #319). -->
