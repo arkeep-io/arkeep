@@ -29,7 +29,6 @@ import {
     AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 import { Alert, AlertDescription } from '@/components/ui/alert'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import {
@@ -52,6 +51,7 @@ import { scheduleLabel } from '@/lib/cron'
 import PolicySheet from '@/components/policies/PolicySheet.vue'
 import SortableTableHead from '@/components/shared/SortableTableHead.vue'
 import { useListSort } from '@/composables/useListSort'
+import EnabledBadge from '@/components/shared/EnabledBadge.vue'
 
 interface PolicyListResponse {
     items: Policy[]
@@ -363,9 +363,7 @@ useLiveRefresh(['policies', 'jobs'], fetchPolicies)
                                 </div>
                             </TableCell>
                             <TableCell>
-                                <Badge :variant="policy.enabled ? 'default' : 'secondary'">
-                                    {{ policy.enabled ? t('common.enabled') : t('common.disabled') }}
-                                </Badge>
+                                <EnabledBadge :enabled="policy.enabled" />
                             </TableCell>
 
                             <!-- Actions dropdown -->

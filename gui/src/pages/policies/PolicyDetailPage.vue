@@ -45,6 +45,7 @@ import { statusLabel as jobStatusLabel } from '@/lib/jobUtils'
 import type { Policy, Job, ApiResponse } from '@/types'
 import PolicySheet from '@/components/policies/PolicySheet.vue'
 import { scheduleLabel } from '@/lib/cron'
+import EnabledBadge from '@/components/shared/EnabledBadge.vue'
 
 defineOptions({ inheritAttrs: false })
 
@@ -232,9 +233,7 @@ useLiveRefresh((c) => c.type === 'policies' && (c.id === policyId || c.id === ''
                     <template v-else-if="policy">
                         <div class="flex items-center gap-2.5">
                             <h1 class="text-2xl font-semibold tracking-tight">{{ policy.name }}</h1>
-                            <Badge :variant="policy.enabled ? 'default' : 'secondary'">
-                                {{ policy.enabled ? t('common.enabled') : t('common.disabled') }}
-                            </Badge>
+                            <EnabledBadge :enabled="policy.enabled" />
                         </div>
                         <p class="mt-0.5 text-sm text-muted-foreground">
                             <i18n-t keypath="policyDetail.agent" scope="global">

@@ -70,6 +70,16 @@ describe('DestinationDetailPage', () => {
     expect(wrapper.find('[data-testid="reset-repository"]').exists()).toBe(false)
   })
 
+  it('shows a maintenance still waiting for running jobs as entering in its header', async () => {
+    const wrapper = await mountAs('user', {
+      ...destination,
+      maintenance: { since: '2026-11-21T10:00:00Z', by: 'jane@example.com', repair_job_id: '', effective: false },
+    } as Destination)
+    const badges = wrapper.findAll('[data-testid="maintenance-badge"]')
+    expect(badges.length).toBeGreaterThan(0)
+    for (const b of badges) expect(b.text()).toBe('Entering maintenance')
+  })
+
   it('does not offer it to the read-only user role', async () => {
     const wrapper = await mountAs('user')
     expect(wrapper.find('[data-testid="reset-repository"]').exists()).toBe(false)

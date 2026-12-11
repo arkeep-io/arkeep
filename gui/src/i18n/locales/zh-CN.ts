@@ -648,7 +648,6 @@ const zhCN: MessageSchema = {
     notScheduled: '未计划',
     repoSize: '仓库大小',
     retentionSchedule: '保留计划',
-    inMaintenance: '维护中',
     created: '创建时间',
     retention: '保留规则',
     appendOnlyWarning:
