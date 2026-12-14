@@ -3,7 +3,7 @@
 #   docker build -f server/Dockerfile -t arkeep-server .
 
 # ─── Stage 1: build GUI ───────────────────────────────────────────────────────
-FROM node:26.13.1-alpine3.24@sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6e7f4afa43ddeccd6452710bffb5 AS gui-builder
+FROM node:26.14.0-alpine3.24@sha256:0b8e30cad39525bc7475b098af04fae90f37a981945a51bc129288087ec9129f AS gui-builder
 
 # Node >= 25 no longer bundles corepack; install it to get the pnpm version
 # pinned by the packageManager field in gui/package.json. Corepack checks
@@ -51,7 +51,7 @@ RUN CGO_ENABLED=0 GOOS=linux GOWORK=off \
     ./cmd/server
 
 # ─── Stage 2: runtime ─────────────────────────────────────────────────────────
-FROM alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
+FROM alpine:3.25.0@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
 
 # sqlite provides sqlite3 for the documented online backup of the database
 # (docker exec arkeep-server sqlite3 … ".backup …", scripts/backup-arkeep-db.sh).
