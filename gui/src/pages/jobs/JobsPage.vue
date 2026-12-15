@@ -21,7 +21,23 @@ import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
-import { BriefcaseBusiness } from '@lucide/vue'
+import { BriefcaseBusiness, XCircle } from '@lucide/vue'
+import {
+    AlertDialog,
+    AlertDialogAction,
+    AlertDialogCancel,
+    AlertDialogContent,
+    AlertDialogDescription,
+    AlertDialogFooter,
+    AlertDialogHeader,
+    AlertDialogTitle,
+} from '@/components/ui/alert-dialog'
+import { Checkbox } from '@/components/ui/checkbox'
+import BulkActionBar from '@/components/shared/BulkActionBar.vue'
+import BulkSummary from '@/components/shared/BulkSummary.vue'
+import { useSelection } from '@/composables/useSelection'
+import { runBulk, summarize, type BulkSummaryData } from '@/lib/bulk'
+import { useAuthStore } from '@/stores/auth'
 import RefreshButton from '@/components/shared/RefreshButton.vue'
 import { useLiveRefresh, type FetchOptions } from '@/composables/useLiveRefresh'
 import { requestOrder } from '@/lib/requestOrder'
@@ -135,6 +151,37 @@ async function goToPage(p: number) {
     await fetchJobs()
 }
 
+// ---------------------------------------------------------------------------
+// Bulk cancel (admins): only jobs that have not ended can be checked
+// ---------------------------------------------------------------------------
+
+const authStore = useAuthStore()
+const CANCELLABLE: JobStatus[] = ['pending', 'waiting', 'running']
+const { count: selectedCount, allState, isSelected, toggle, toggleAll, keep, clear: clearSelection, selected } =
+    useSelection(jobs, (job) => CANCELLABLE.includes(job.status))
+const bulkBusy = ref(false)
+const bulkSummary = ref<BulkSummaryData | null>(null)
+const bulkCancelOpen = ref(false)
+const anyCancellable = computed(() => jobs.value.some((job) => CANCELLABLE.includes(job.status)))
+// The checkbox column comes first, for admins only.
+const colCount = computed(() => (authStore.isAdmin ? 7 : 6))
+
+async function confirmBulkCancel() {
+    bulkCancelOpen.value = false
+    bulkBusy.value = true
+    bulkSummary.value = null
+    try {
+        const result = await runBulk(selected.value,
+            (job) => api(`/api/v1/jobs/${job.id}/cancel`, { method: 'POST' }), t('bulk.failedFallback'))
+        bulkSummary.value = summarize(t('jobDetail.cancelJob'), result,
+            (job) => `${job.policy_name || jobTypeLabel(job.type)} (${formatDate(job.created_at)})`)
+        keep(result.failed.map((f) => f.item))
+        await fetchJobs({ quiet: true })
+    } finally {
+        bulkBusy.value = false
+    }
+}
+
 onMounted(fetchJobs)
 
 // Refresh in place when a job is created or changes on the server.
@@ -200,11 +247,24 @@ useLiveRefresh('jobs', fetchJobs)
             </span>
         </div>
 
+        <!-- Bulk cancel of the checked jobs -->
+        <BulkSummary v-if="bulkSummary" :summary="bulkSummary" @dismiss="bulkSummary = null" />
+        <BulkActionBar :count="selectedCount" :busy="bulkBusy" @clear="clearSelection">
+            <Button size="sm" variant="destructive" :disabled="bulkBusy" data-testid="bulk-cancel" @click="bulkCancelOpen = true">
+                <XCircle class="w-4 h-4" />
+                {{ t('jobDetail.cancelJob') }}
+            </Button>
+        </BulkActionBar>
+
         <!-- Table -->
         <div class="border rounded-md overflow-x-auto">
             <Table>
                 <TableHeader>
                     <TableRow>
+                        <TableHead v-if="authStore.isAdmin" class="w-10">
+                            <Checkbox :model-value="allState" :disabled="loading || !anyCancellable"
+                                :aria-label="t('bulk.selectAll')" data-testid="select-all" @update:model-value="toggleAll()" />
+                        </TableHead>
                         <TableHead>{{ t('jobs.colPolicy') }}</TableHead>
                         <TableHead>{{ t('jobs.colType') }}</TableHead>
                         <TableHead>{{ t('jobs.colAgent') }}</TableHead>
@@ -218,7 +278,7 @@ useLiveRefresh('jobs', fetchJobs)
                     <!-- Loading skeletons -->
                     <template v-if="loading">
                         <TableRow v-for="n in 5" :key="n">
-                            <TableCell v-for="col in 6" :key="col">
+                            <TableCell v-for="col in colCount" :key="col">
                                 <Skeleton class="w-full h-4" />
                             </TableCell>
                         </TableRow>
@@ -227,7 +287,7 @@ useLiveRefresh('jobs', fetchJobs)
                     <!-- Empty state -->
                     <template v-else-if="jobs.length === 0">
                         <TableRow>
-                            <TableCell colspan="6">
+                            <TableCell :colspan="colCount">
                                 <div class="flex flex-col items-center justify-center gap-3 py-16 text-center">
                                     <div class="p-4 rounded-full bg-muted">
                                         <BriefcaseBusiness class="w-10 h-10 text-muted-foreground" />
@@ -252,6 +312,11 @@ useLiveRefresh('jobs', fetchJobs)
                             :aria-label="t('jobs.viewJob', { name: job.policy_name })"
                             @click="router.push(`/jobs/${job.id}`)"
                             @keyup.enter="router.push(`/jobs/${job.id}`)">
+                            <TableCell v-if="authStore.isAdmin" @click.stop @keyup.enter.stop>
+                                <Checkbox v-if="CANCELLABLE.includes(job.status)" :model-value="isSelected(job)"
+                                    :aria-label="t('bulk.selectRow', { name: job.policy_name || jobTypeLabel(job.type) })"
+                                    data-testid="select-row" @update:model-value="toggle(job, $event === true)" />
+                            </TableCell>
                             <TableCell class="font-medium">{{ job.policy_name }}</TableCell>
                             <TableCell>
                                 <Badge variant="outline">{{ jobTypeLabel(job.type) }}</Badge>
@@ -297,4 +362,20 @@ useLiveRefresh('jobs', fetchJobs)
         </div>
 
     </div>
+
+    <!-- Bulk cancel confirmation -->
+    <AlertDialog :open="bulkCancelOpen" @update:open="bulkCancelOpen = $event">
+        <AlertDialogContent>
+            <AlertDialogHeader>
+                <AlertDialogTitle>{{ t('jobs.bulkCancelTitle', selectedCount, { named: { n: selectedCount } }) }}</AlertDialogTitle>
+                <AlertDialogDescription>{{ t('jobs.bulkCancelBody') }}</AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+                <AlertDialogCancel>{{ t('common.cancel') }}</AlertDialogCancel>
+                <AlertDialogAction variant="destructive" data-testid="confirm-bulk-cancel" @click="confirmBulkCancel">
+                    {{ t('jobDetail.cancelJob') }}
+                </AlertDialogAction>
+            </AlertDialogFooter>
+        </AlertDialogContent>
+    </AlertDialog>
 </template>

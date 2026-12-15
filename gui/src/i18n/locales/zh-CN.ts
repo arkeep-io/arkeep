@@ -194,6 +194,21 @@ const zhCN: MessageSchema = {
     zoneSuffix: '（{zone}）',
     invalid: '不是有效的 cron 表达式',
   },
+  bulk: {
+    more: '更多',
+    actions: '批量操作',
+    selected: '已选择 {n} 项',
+    clear: '清除选择',
+    selectAll: '选择本页所有行',
+    selectRow: '选择 {name}',
+    enable: '启用',
+    disable: '禁用',
+    succeeded: '{n} 项成功',
+    failed: '{n} 项失败',
+    failure: '{name}：{error}',
+    dismiss: '关闭',
+    failedFallback: '失败',
+  },
   common: {
     save: '保存',
     cancel: '取消',
@@ -570,6 +585,8 @@ const zhCN: MessageSchema = {
     enableToRun: '启用策略后才能运行备份。',
     duplicate: '复制',
     showing: '显示第 {from}–{to} 个，共 {total} 个策略',
+    bulkDeleteTitle: '删除 {n} 个策略？',
+    bulkDeleteBody: '将清除它们保存的仓库密码并移除计划运行。已有快照仍会列出，存储上的备份数据不受影响。此操作无法撤销。',
     deleteTitle: '删除策略？',
     deleteBody:
       '{name} 将被删除，其保存的仓库密码也会被清除。此策略的所有计划运行都会被移除。现有快照仍会保留，存储上的备份数据不会被改动。此操作无法撤销。',
@@ -995,6 +1012,8 @@ const zhCN: MessageSchema = {
     details: '详情',
     restore: '恢复',
     showing: '显示第 {from}–{to} 个，共 {total} 个快照',
+    bulkDeleteTitle: '删除 {n} 个快照？',
+    bulkDeleteBody: '它们将从 Arkeep 的列表中移除。其数据仍保留在仓库中，下次快照同步会将其作为导入快照重新添加。要从仓库中删除快照，请使用保留策略。',
     deleteTitle: '删除快照？',
     deleteBody:
       '快照 {id} 将从 Arkeep 列表中移除。其数据仍保留在仓库中，下一次快照同步会将其作为已导入快照重新加入。如需从仓库中删除快照，请使用保留规则。',
@@ -1198,6 +1217,8 @@ const zhCN: MessageSchema = {
     cancel: '取消',
   },
   jobs: {
+    bulkCancelTitle: '取消 {n} 个任务？',
+    bulkCancelBody: '运行中的任务会在其代理上停止；等待中的任务会在开始前被取消。被取消的备份不会生成新快照。',
     title: '任务',
     subtitle: '所有策略最近的备份执行记录。',
     allStatuses: '所有状态',

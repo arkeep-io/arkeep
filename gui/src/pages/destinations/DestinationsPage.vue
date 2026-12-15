@@ -43,7 +43,18 @@ import {
   Globe,
   Network,
   Cloud,
+  Power,
+  PowerOff,
+  Wrench,
+  Play,
+  ShieldCheck,
+  ChevronDown,
 } from '@lucide/vue'
+import { Checkbox } from '@/components/ui/checkbox'
+import BulkActionBar from '@/components/shared/BulkActionBar.vue'
+import BulkSummary from '@/components/shared/BulkSummary.vue'
+import { useSelection } from '@/composables/useSelection'
+import { runBulk, summarize, type BulkSummaryData } from '@/lib/bulk'
 import { formatDate } from '@/lib/jobUtils'
 import { lockExplanation, lockLabel } from '@/lib/destinationLocks'
 import SortableTableHead from '@/components/shared/SortableTableHead.vue'
@@ -232,6 +243,47 @@ async function confirmDelete() {
 }
 
 // ---------------------------------------------------------------------------
+// Bulk actions (admins) on the checked destinations
+// ---------------------------------------------------------------------------
+
+const { count: selectedCount, allState, isSelected, toggle, toggleAll, keep, clear: clearSelection, selected } =
+  useSelection(destinations)
+const bulkBusy = ref(false)
+const bulkSummary = ref<BulkSummaryData | null>(null)
+// The checkbox column comes first, for admins only.
+const colCount = computed(() => (authStore.isAdmin ? 7 : 6))
+
+// bulk runs one action on every checked destination, then shows what it did
+// and leaves checked the destinations it failed on.
+async function bulk(action: string, run: (dest: Destination) => Promise<unknown>) {
+  bulkBusy.value = true
+  bulkSummary.value = null
+  try {
+    const result = await runBulk(selected.value, run, t('bulk.failedFallback'))
+    bulkSummary.value = summarize(action, result, (d) => d.name)
+    keep(result.failed.map((f) => f.item))
+    await fetchDestinations({ quiet: true })
+  } finally {
+    bulkBusy.value = false
+  }
+}
+
+function bulkSetEnabled(enabled: boolean) {
+  return bulk(enabled ? t('bulk.enable') : t('bulk.disable'), (d) =>
+    api(`/api/v1/destinations/${d.id}`, { method: 'PATCH', body: { enabled } }))
+}
+
+function bulkSetMaintenance(enabled: boolean) {
+  return bulk(enabled ? t('repair.maintenance.start') : t('repair.maintenance.end'), (d) =>
+    api(`/api/v1/destinations/${d.id}/maintenance`, { method: 'PUT', body: { enabled } }))
+}
+
+function bulkTrigger(kind: 'retention' | 'check') {
+  return bulk(kind === 'retention' ? t('destinationDetail.runRetentionNow') : t('destinationDetail.runCheckNow'), (d) =>
+    api(`/api/v1/destinations/${d.id}/trigger-${kind}`, { method: 'POST' }))
+}
+
+// ---------------------------------------------------------------------------
 // Lifecycle
 // ---------------------------------------------------------------------------
 
@@ -277,11 +329,56 @@ useLiveRefresh(['destinations', 'policies', 'jobs'], fetchDestinations)
       </AlertDescription>
     </Alert>
 
+    <!-- Bulk actions on the checked destinations -->
+    <BulkSummary v-if="bulkSummary" :summary="bulkSummary" @dismiss="bulkSummary = null" />
+    <BulkActionBar :count="selectedCount" :busy="bulkBusy" @clear="clearSelection">
+      <Button size="sm" variant="outline" :disabled="bulkBusy" data-testid="bulk-enable" @click="bulkSetEnabled(true)">
+        <Power class="w-4 h-4" />
+        {{ t('bulk.enable') }}
+      </Button>
+      <Button size="sm" variant="outline" :disabled="bulkBusy" data-testid="bulk-disable" @click="bulkSetEnabled(false)">
+        <PowerOff class="w-4 h-4" />
+        {{ t('bulk.disable') }}
+      </Button>
+      <!-- Less frequent actions: maintenance mode, retention and checks. -->
+      <DropdownMenu>
+        <DropdownMenuTrigger as-child>
+          <Button size="sm" variant="outline" :disabled="bulkBusy" data-testid="bulk-more">
+            {{ t('bulk.more') }}
+            <ChevronDown class="w-4 h-4" />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="start">
+          <DropdownMenuItem data-testid="bulk-maintenance-start" @click="bulkSetMaintenance(true)">
+            <Wrench class="w-4 h-4" />
+            {{ t('repair.maintenance.start') }}
+          </DropdownMenuItem>
+          <DropdownMenuItem data-testid="bulk-maintenance-end" @click="bulkSetMaintenance(false)">
+            <Wrench class="w-4 h-4" />
+            {{ t('repair.maintenance.end') }}
+          </DropdownMenuItem>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem data-testid="bulk-retention" @click="bulkTrigger('retention')">
+            <Play class="w-4 h-4" />
+            {{ t('destinationDetail.runRetentionNow') }}
+          </DropdownMenuItem>
+          <DropdownMenuItem data-testid="bulk-check" @click="bulkTrigger('check')">
+            <ShieldCheck class="w-4 h-4" />
+            {{ t('destinationDetail.runCheckNow') }}
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </BulkActionBar>
+
     <!-- Table -->
     <div class="border rounded-md">
       <Table>
         <TableHeader>
           <TableRow>
+            <TableHead v-if="authStore.isAdmin" class="w-10">
+              <Checkbox :model-value="allState" :disabled="loading || destinations.length === 0"
+                :aria-label="t('bulk.selectAll')" data-testid="select-all" @update:model-value="toggleAll()" />
+            </TableHead>
             <TableHead>{{ t('destinations.colName') }}</TableHead>
             <TableHead>{{ t('destinations.colType') }}</TableHead>
             <TableHead>{{ t('destinations.colStatus') }}</TableHead>
@@ -296,7 +393,7 @@ useLiveRefresh(['destinations', 'policies', 'jobs'], fetchDestinations)
           <!-- Loading skeletons -->
           <template v-if="loading">
             <TableRow v-for="n in 5" :key="n">
-              <TableCell v-for="col in 6" :key="col">
+              <TableCell v-for="col in colCount" :key="col">
                 <Skeleton class="w-full h-4" />
               </TableCell>
             </TableRow>
@@ -305,7 +402,7 @@ useLiveRefresh(['destinations', 'policies', 'jobs'], fetchDestinations)
           <!-- Empty state -->
           <template v-else-if="destinations.length === 0">
             <TableRow>
-              <TableCell colspan="6">
+              <TableCell :colspan="colCount">
                 <div class="flex flex-col items-center justify-center gap-3 py-16 text-center">
                   <div class="p-4 rounded-full bg-muted">
                     <HardDrive class="w-8 h-8 text-muted-foreground" />
@@ -334,6 +431,10 @@ useLiveRefresh(['destinations', 'policies', 'jobs'], fetchDestinations)
               :aria-label="t('destinations.viewDestination', { name: dest.name })"
               @click="router.push(`/destinations/${dest.id}`)"
               @keyup.enter="router.push(`/destinations/${dest.id}`)">
+              <TableCell v-if="authStore.isAdmin" @click.stop @keyup.enter.stop>
+                <Checkbox :model-value="isSelected(dest)" :aria-label="t('bulk.selectRow', { name: dest.name })"
+                  data-testid="select-row" @update:model-value="toggle(dest, $event === true)" />
+              </TableCell>
               <TableCell class="font-medium">
                 <div class="flex items-center gap-2">
                   {{ dest.name }}
