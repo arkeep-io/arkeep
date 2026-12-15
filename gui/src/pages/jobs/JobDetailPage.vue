@@ -31,7 +31,8 @@ import { api, apiErrorMessage } from '@/services/api'
 import { useWebSocket } from '@/services/websocket'
 import { useAuthStore } from '@/stores/auth'
 import type { ApiResponse, Job, JobLog, JobStatus, JobStatusPayload, JobLogPayload, ResticProgressEvent, CheckProgressEvent } from '@/types'
-import { statusVariant, statusClass, statusLabel, statusIcon, formatDate, formatDuration, formatBytes, progressPercent, checkPhaseLabel, checkPercent } from '@/lib/jobUtils'
+import { statusVariant, statusClass, statusLabel, statusIcon, formatDate, formatBytes, progressPercent, checkPhaseLabel, checkPercent } from '@/lib/jobUtils'
+import LiveDuration from '@/components/shared/LiveDuration.vue'
 import { formatParams } from '@/lib/repair'
 
 // ---------------------------------------------------------------------------
@@ -64,7 +65,7 @@ const terminalSeen = ref(false)
 
 // ---------------------------------------------------------------------------
 // Helpers — statusVariant/statusClass/statusLabel/statusIcon/formatDate/
-//            formatDuration/formatBytes imported from @/lib/jobUtils
+//            formatBytes imported from @/lib/jobUtils; durations use LiveDuration
 // ---------------------------------------------------------------------------
 
 // logLevelVariant maps a log level to a Badge variant for visual distinction.
@@ -337,7 +338,7 @@ useLiveRefresh((c) => c.type === 'jobs' && (c.id === jobId || c.id === ''), () =
                 <Skeleton v-if="loading" class="h-5 w-1/2" />
                 <div v-else class="flex items-center gap-2 text-sm font-medium font-mono">
                     <CalendarClock class="w-4 h-4 text-muted-foreground shrink-0" />
-                    <span>{{ formatDuration(job?.started_at, job?.ended_at) }}</span>
+                    <LiveDuration :started-at="job?.started_at" :ended-at="job?.ended_at" :live="isRunning" />
                 </div>
             </div>
 
@@ -430,7 +431,7 @@ useLiveRefresh((c) => c.type === 'jobs' && (c.id === jobId || c.id === ''), () =
                                     {{ formatBytes(dest.size_bytes) }}
                                 </TableCell>
                                 <TableCell class="text-sm font-mono text-muted-foreground">
-                                    {{ formatDuration(dest.started_at, dest.ended_at) }}
+                                    <LiveDuration :started-at="dest.started_at" :ended-at="dest.ended_at" :live="isRunning" />
                                 </TableCell>
                             </TableRow>
                         </template>
@@ -469,7 +470,7 @@ useLiveRefresh((c) => c.type === 'jobs' && (c.id === jobId || c.id === ''), () =
                                 {{ formatBytes(cmd.size_bytes) }}
                             </TableCell>
                             <TableCell class="text-sm font-mono text-muted-foreground">
-                                {{ formatDuration(cmd.started_at, cmd.ended_at) }}
+                                <LiveDuration :started-at="cmd.started_at" :ended-at="cmd.ended_at" :live="isRunning" />
                             </TableCell>
                         </TableRow>
                     </TableBody>
@@ -502,7 +503,7 @@ useLiveRefresh((c) => c.type === 'jobs' && (c.id === jobId || c.id === ''), () =
                                 </Badge>
                             </TableCell>
                             <TableCell class="text-sm font-mono text-muted-foreground">
-                                {{ formatDuration(tag.started_at, tag.ended_at) }}
+                                <LiveDuration :started-at="tag.started_at" :ended-at="tag.ended_at" :live="isRunning" />
                             </TableCell>
                         </TableRow>
                     </TableBody>

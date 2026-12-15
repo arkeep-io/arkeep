@@ -27,7 +27,8 @@ import { useLiveRefresh, type FetchOptions } from '@/composables/useLiveRefresh'
 import { requestOrder } from '@/lib/requestOrder'
 import { api, apiErrorMessage } from '@/services/api'
 import type { ApiResponse, Job, JobStatus, JobType } from '@/types'
-import { statusVariant, statusClass, statusLabel, statusIcon, jobTypeLabel, formatDate, formatDuration } from '@/lib/jobUtils'
+import { statusVariant, statusClass, statusLabel, statusIcon, jobTypeLabel, formatDate } from '@/lib/jobUtils'
+import LiveDuration from '@/components/shared/LiveDuration.vue'
 
 // ---------------------------------------------------------------------------
 // Types
@@ -268,7 +269,7 @@ useLiveRefresh('jobs', fetchJobs)
                                 {{ formatDate(job.started_at) }}
                             </TableCell>
                             <TableCell class="text-sm text-muted-foreground font-mono">
-                                {{ formatDuration(job.started_at, job.ended_at) }}
+                                <LiveDuration :started-at="job.started_at" :ended-at="job.ended_at" :live="job.status === 'running'" />
                             </TableCell>
                         </TableRow>
                     </template>
