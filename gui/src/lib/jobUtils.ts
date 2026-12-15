@@ -111,11 +111,16 @@ export function formatDate(iso: string | null | undefined): string {
 
 /**
  * Human-readable elapsed time between two ISO timestamps.
- * If finishedAt is absent (job still running), calculates from startedAt to now.
+ * If finishedAt is absent (job still running), calculates from startedAt to
+ * now (Date.now() unless given: LiveDuration passes its ticking clock).
  */
-export function formatDuration(startedAt: string | null | undefined, finishedAt: string | null | undefined): string {
+export function formatDuration(
+    startedAt: string | null | undefined,
+    finishedAt: string | null | undefined,
+    now: number = Date.now(),
+): string {
     if (!startedAt) return '—'
-    const end = finishedAt ? new Date(finishedAt).getTime() : Date.now()
+    const end = finishedAt ? new Date(finishedAt).getTime() : now
     const ms = end - new Date(startedAt).getTime()
     if (ms < 0) return '—'
     const s = Math.floor(ms / 1000)
