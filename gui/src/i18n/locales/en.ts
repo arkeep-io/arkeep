@@ -200,6 +200,21 @@ const en = {
     zoneSuffix: ' ({zone})',
     invalid: 'Not a valid cron expression',
   },
+  bulk: {
+    more: 'More',
+    actions: 'Bulk actions',
+    selected: '{n} selected',
+    clear: 'Clear selection',
+    selectAll: 'Select every row of this page',
+    selectRow: 'Select {name}',
+    enable: 'Enable',
+    disable: 'Disable',
+    succeeded: '{n} succeeded',
+    failed: '{n} failed',
+    failure: '{name}: {error}',
+    dismiss: 'Dismiss',
+    failedFallback: 'Failed',
+  },
   common: {
     save: 'Save',
     cancel: 'Cancel',
@@ -585,6 +600,9 @@ const en = {
     duplicate: 'Duplicate',
 
     showing: 'Showing {from}–{to} of {total} policies',
+    bulkDeleteTitle: 'Delete {n} policy? | Delete {n} policies?',
+    bulkDeleteBody:
+      'Their stored repository passwords are erased and their scheduled runs removed. Their existing snapshots stay listed, and the backup data on the storage is not touched. This action cannot be undone.',
     deleteTitle: 'Delete policy?',
     deleteBody:
       '{name} will be deleted and its stored repository password erased. All scheduled runs for this policy will be removed. Its existing snapshots stay listed, and the backup data on the storage is not touched. This action cannot be undone.',
@@ -1028,6 +1046,9 @@ const en = {
     details: 'Details',
     restore: 'Restore',
     showing: 'Showing {from}–{to} of {total} snapshots',
+    bulkDeleteTitle: 'Delete {n} snapshot? | Delete {n} snapshots?',
+    bulkDeleteBody:
+      "They will be removed from Arkeep's list. Their data stays in the repository, and the next snapshot sync adds them back as imported. To delete snapshots from the repository, use retention.",
     deleteTitle: 'Delete snapshot?',
     deleteBody:
       "Snapshot {id} will be removed from Arkeep's list. Its data stays in the repository, and the next snapshot sync adds it back as imported. To delete snapshots from the repository, use retention.",
@@ -1237,6 +1258,9 @@ const en = {
     cancel: 'Cancel',
   },
   jobs: {
+    bulkCancelTitle: 'Cancel {n} job? | Cancel {n} jobs?',
+    bulkCancelBody:
+      'Running jobs are stopped on their agent; pending and waiting jobs are cancelled before they start. A cancelled backup leaves no new snapshot.',
     title: 'Jobs',
     subtitle: 'Recent backup executions across all policies.',
     allStatuses: 'All statuses',
