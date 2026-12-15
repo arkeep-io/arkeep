@@ -44,6 +44,11 @@ import {
     ShieldCheck,
 } from '@lucide/vue'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
+import { Checkbox } from '@/components/ui/checkbox'
+import BulkActionBar from '@/components/shared/BulkActionBar.vue'
+import BulkSummary from '@/components/shared/BulkSummary.vue'
+import { useSelection } from '@/composables/useSelection'
+import { runBulk, summarize, type BulkSummaryData } from '@/lib/bulk'
 import RefreshButton from '@/components/shared/RefreshButton.vue'
 import { useLiveRefresh, type FetchOptions } from '@/composables/useLiveRefresh'
 import { requestOrder } from '@/lib/requestOrder'
@@ -54,11 +59,6 @@ import { scheduleLabel } from '@/lib/cron'
 import PolicySheet from '@/components/policies/PolicySheet.vue'
 import SortableTableHead from '@/components/shared/SortableTableHead.vue'
 import { useListSort } from '@/composables/useListSort'
-import { Checkbox } from '@/components/ui/checkbox'
-import BulkActionBar from '@/components/shared/BulkActionBar.vue'
-import BulkSummary from '@/components/shared/BulkSummary.vue'
-import { useSelection } from '@/composables/useSelection'
-import { runBulk, summarize, type BulkSummaryData } from '@/lib/bulk'
 
 interface PolicyListResponse {
     items: Policy[]
