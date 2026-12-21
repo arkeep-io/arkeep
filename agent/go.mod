@@ -7,12 +7,12 @@ toolchain go1.27.4
 require (
 	github.com/arkeep-io/arkeep/shared v0.0.0-20261126105443-3bd54358a1d5
 	github.com/containerd/errdefs v1.0.0
-	github.com/moby/moby/api v1.57.0
-	github.com/moby/moby/client v0.6.3
-	github.com/shirou/gopsutil/v4 v4.26.10
+	github.com/moby/moby/api v1.57.1
+	github.com/moby/moby/client v0.6.4
+	github.com/shirou/gopsutil/v4 v4.26.11
 	github.com/spf13/cobra v1.10.2
 	go.uber.org/zap v1.28.0
-	google.golang.org/grpc v1.85.0
+	google.golang.org/grpc v1.86.0
 	google.golang.org/protobuf v1.36.12
 )
 
