@@ -3,7 +3,7 @@
 #   docker build -f agent/Dockerfile -t arkeep-agent .
 
 # ─── Stage 1: download restic + rclone ────────────────────────────────────────
-FROM golang:1.27.4-alpine3.24@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS downloader
+FROM golang:1.27.5-alpine3.24@sha256:73ccbb50bd7aee45389a12248d61e76f144a841429551fd6208201b535b09868 AS downloader
 
 RUN apk add --no-cache ca-certificates git
 
@@ -21,7 +21,7 @@ RUN --mount=type=secret,id=github_token,env=GITHUB_TOKEN \
     GOWORK=off go run ./scripts/download_deps.go
 
 # ─── Stage 2: compile ─────────────────────────────────────────────────────────
-FROM golang:1.27.4-alpine3.24@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS builder
+FROM golang:1.27.5-alpine3.24@sha256:73ccbb50bd7aee45389a12248d61e76f144a841429551fd6208201b535b09868 AS builder
 
 RUN apk add --no-cache git
 
@@ -51,7 +51,7 @@ RUN CGO_ENABLED=0 GOOS=linux GOWORK=off \
     ./cmd/agent
 
 # ─── Stage 3: runtime ─────────────────────────────────────────────────────────
-FROM alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
+FROM alpine:3.25.0@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
 
 RUN apk upgrade --no-cache && \
     apk add --no-cache ca-certificates tzdata su-exec docker-cli docker-cli-compose && \
