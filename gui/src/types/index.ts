@@ -93,12 +93,20 @@ export interface TwoFactorRecoveryCodesResponse {
   recovery_codes: string[]
 }
 
-/** A read-only API token (ADR 0027). The token itself is only returned once, by its creation. */
+/**
+ * What an API token may do (ADR 0030): read makes GET requests with the user
+ * role's rights; operate also runs policies, retention sweeps, checks and
+ * snapshot syncs and cancels jobs; write also changes the configuration. Only
+ * admins hold operate and write.
+ */
+export type ApiTokenScope = 'read' | 'operate' | 'write'
+
+/** An API token (ADR 0027). The token itself is only returned once, by its creation. */
 export interface ApiToken {
   id: string
   name: string
   hint: string // the first characters of the token, e.g. "ark_Ab3x"
-  scope: string // "read"
+  scope: ApiTokenScope
   expires_at: string | null
   last_used_at: string | null
   created_at: string
@@ -716,6 +724,9 @@ export interface AuditLog {
   details: Record<string, unknown>
   ip_address: string
   created_at: string
+  // The API token the request was made with; null and '' for a session.
+  api_token_id: string | null
+  api_token_name: string
 }
 
 // Standard response envelope returned by all server endpoints via Ok()

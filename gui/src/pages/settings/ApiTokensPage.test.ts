@@ -31,9 +31,13 @@ describe('ApiTokensPage', () => {
   it("lists every user's tokens and revokes one", async () => {
     const { wrapper } = await mountPage(ApiTokensPage, { attachTo: document.body })
 
-    expect(wrapper.text()).toContain('alice@example.com')
+    expect(wrapper.find('[data-testid="api-token-owner"]').text()).toBe('alice@example.com')
+    // The owner sits under the name, not in a column of its own, so the
+    // revoke action stays on screen next to the settings menu.
+    expect(wrapper.findAll('thead th')).toHaveLength(7)
     expect(wrapper.text()).toContain('ark_Ab3x…')
     expect(wrapper.text()).toContain('Expired')
+    expect(wrapper.find('[data-testid="api-token-scope"]').text()).toBe('Read')
 
     await wrapper.findAll('button').find((b) => b.text() === 'Revoke')!.trigger('click')
     await settle()

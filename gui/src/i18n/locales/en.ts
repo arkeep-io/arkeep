@@ -7,20 +7,21 @@ const en = {
     title: "API Tokens",
     page: {
       description:
-        "Read-only tokens that users created on their profile for programs that read Arkeep, such as a Home Assistant integration. A token sees what the user role sees and never changes anything. Revoking one stops it at once.",
+        "Tokens that users created on their profile for programs that use Arkeep, such as a Home Assistant integration or an Ansible playbook. A read token sees what the user role sees and never changes anything; operate and write tokens, which only admins hold, can start jobs or change the configuration. Revoking one stops it at once.",
       colUser: "User",
       colToken: "Token",
       empty: "No API tokens.",
     },
     section: {
       description:
-        "Read-only tokens for programs that read Arkeep on your behalf, such as a Home Assistant integration. A token sees what the user role sees and never changes anything.",
+        "Tokens for programs that use Arkeep on your behalf, such as a Home Assistant integration or an Ansible playbook. Each token has a scope that says what it may do.",
       empty: "You have no API tokens.",
       create: "Create token",
     },
     colCreated: "Created",
     colLastUsed: "Last used",
     colExpires: "Expires",
+    colScope: "Scope",
     never: "Never",
     neverLower: "never",
     expiredPrefix: "Expired ",
@@ -34,6 +35,19 @@ const en = {
     revokeTitle: "Revoke API token?",
     revokeBodyOf: " of {email}",
     revokeBodyAfter: "stops working at once. Programs that use it will no longer reach Arkeep.",
+    scope: {
+      label: "Scope",
+      read: "Read",
+      operate: "Operate",
+      write: "Write",
+      help: {
+        read: "Reads agents, destinations, policies, jobs and snapshots, with the rights of the user role. It cannot change anything or start a job.",
+        operate: "Reads what you can read, and runs policies, retention sweeps, checks and snapshot syncs, and cancels jobs. It cannot change the configuration.",
+        write: "Reads and changes agents, destinations, policies, snapshots and settings, as you can. Keep it as safe as an admin password.",
+      },
+      sessionOnly: "No token can manage users, passwords, two-factor authentication, API tokens, OIDC or SMTP.",
+      readOnlyRole: "Your role can create read tokens only.",
+    },
     expiry: {
       days: "{n} days",
       oneYear: "1 year",
@@ -42,7 +56,7 @@ const en = {
     create: {
       title: "Create an API token",
       description:
-        "The token can read agents, destinations, policies, jobs and snapshots. It cannot change anything, start a job or manage tokens.",
+        "Choose what the token may do. You can revoke it at any time.",
       namePlaceholder: "Home Assistant",
       expiryLabel: "Expiry",
       expiresOn: "The token will expire on {date}.",
@@ -1703,6 +1717,7 @@ const en = {
     colAction: 'Action',
     colResource: 'Resource',
     colIp: 'IP',
+    viaToken: 'via API token {name}',
     empty: 'No audit events yet',
     emptyDetail: 'Admin actions will be recorded here automatically.',
     pageOf: 'Page {page} of {total}',

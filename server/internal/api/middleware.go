@@ -24,6 +24,10 @@ const (
 	// contextKeyAPIToken holds the *db.APIToken of a request authenticated
 	// with an API token rather than a session.
 	contextKeyAPIToken
+
+	// contextKeyAPITokenAudit holds the *apiTokenAuditMark of a request made
+	// with an API token that may change something.
+	contextKeyAPITokenAudit
 )
 
 // APITokenAuthenticator validates API tokens (ADR 0027). Satisfied by
@@ -44,10 +48,13 @@ type APITokenAuthenticator interface {
 // *auth.AuthService in production — it performs both signature verification
 // and denylist checking (revoked tokens are rejected).
 //
-// API tokens are read-only (ADR 0027): their claims carry the "user" role
-// whatever the owner's role, and any method other than GET is refused with
-// 403, so a token can never change anything even on a route open to the
-// "user" role, such as marking notifications as read.
+// An API token is let through only when its scope allows the request (ADR
+// 0030, requiredAPITokenScope): a read token makes GET requests only, with
+// the "user" role whatever its owner's role (ADR 0027), so it can never change
+// anything even on a route open to the "user" role, such as marking
+// notifications as read. An operate token also makes the requests that start
+// or stop work, and a write token every request, both with the owner's role.
+// A request the scope does not allow is refused with 403.
 func Authenticate(validator auth.TokenValidator, apiTokens APITokenAuthenticator) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -73,8 +80,13 @@ func Authenticate(validator auth.TokenValidator, apiTokens APITokenAuthenticator
 					ErrUnauthorized(w)
 					return
 				}
-				if r.Method != http.MethodGet {
-					errJSON(w, http.StatusForbidden, "API tokens are read-only", "api_token_read_only")
+				scope := auth.EffectiveAPITokenScope(token.Scope, claims.Role)
+				if need := requiredAPITokenScope(r); !auth.APITokenScopeAllows(scope, need) {
+					if scope == auth.APITokenScopeRead {
+						errJSON(w, http.StatusForbidden, "this API token is read-only", "api_token_read_only")
+					} else {
+						errJSON(w, http.StatusForbidden, "this API token's scope does not allow this request", "api_token_scope")
+					}
 					return
 				}
 				ctx := context.WithValue(r.Context(), contextKeyUser, claims)
@@ -102,14 +114,16 @@ func apiTokenFromCtx(ctx context.Context) *db.APIToken {
 	return t
 }
 
-// RequireSession refuses requests authenticated with an API token. It guards
-// the routes that manage API tokens: a token must never be able to list,
-// create or revoke tokens, even read-only. It must be used after
-// Authenticate.
+// RequireSession refuses requests authenticated with an API token, whatever
+// its scope. It guards the routes that manage accounts and credentials (ADR
+// 0030): API tokens, users and their passwords, the profile, two-factor
+// authentication, OIDC providers and SMTP, which carries password reset
+// links. A token must never be able to mint another credential or take over
+// an account. It must be used after Authenticate.
 func RequireSession(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if apiTokenFromCtx(r.Context()) != nil {
-			errJSON(w, http.StatusForbidden, "API tokens cannot manage API tokens", "api_token_forbidden")
+			errJSON(w, http.StatusForbidden, "API tokens cannot make this request: it needs a session", "api_token_forbidden")
 			return
 		}
 		next.ServeHTTP(w, r)

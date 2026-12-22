@@ -24,8 +24,8 @@ const (
 	apiTokenMaxExpiryDays = 3650
 )
 
-// APITokenHandler manages API tokens (ADR 0027): every user manages their
-// own, and admins can list and revoke everyone's. All its routes require a
+// APITokenHandler manages API tokens (ADR 0027, scopes in ADR 0030): every
+// user manages their own, and admins can list and revoke everyone's. All its routes require a
 // session (RequireSession): an API token cannot manage tokens.
 type APITokenHandler struct {
 	tokens    repositories.APITokenRepository
@@ -137,6 +137,9 @@ type createAPITokenRequest struct {
 	// does not expire.
 	ExpiresInDays *int    `json:"expires_in_days"`
 	ExpiresAt     *string `json:"expires_at"`
+	// Scope is "read" (the default when empty), "operate" or "write", up to
+	// the highest scope the creator's role can hold (auth.MaxAPITokenScope).
+	Scope string `json:"scope"`
 }
 
 // CreateMine handles POST /api/v1/users/me/api-tokens. The response holds
@@ -157,6 +160,14 @@ func (h *APITokenHandler) CreateMine(w http.ResponseWriter, r *http.Request) {
 	}
 	if utf8.RuneCountInString(name) > apiTokenNameMaxLen {
 		ErrUnprocessable(w, "name must be at most 100 characters")
+		return
+	}
+	scope := req.Scope
+	if scope == "" {
+		scope = auth.APITokenScopeRead
+	}
+	if !auth.ValidAPITokenScope(scope) {
+		ErrUnprocessable(w, "scope must be read, operate or write")
 		return
 	}
 	now := h.now()
@@ -202,6 +213,12 @@ func (h *APITokenHandler) CreateMine(w http.ResponseWriter, r *http.Request) {
 		ErrForbidden(w)
 		return
 	}
+	// The role is read from the database, not from the session: a token
+	// never holds more than its creator's role allows now.
+	if !auth.APITokenScopeAllows(auth.MaxAPITokenScope(user.Role), scope) {
+		errJSON(w, http.StatusForbidden, "your role cannot create a token with this scope", "api_token_scope_forbidden")
+		return
+	}
 
 	count, err := h.tokens.CountByUser(r.Context(), userID)
 	if err != nil {
@@ -225,7 +242,7 @@ func (h *APITokenHandler) CreateMine(w http.ResponseWriter, r *http.Request) {
 		Name:      name,
 		TokenHash: hash,
 		Hint:      hint,
-		Scope:     auth.APITokenScopeRead,
+		Scope:     scope,
 		ExpiresAt: expiresAt,
 	}
 	if err := h.tokens.Create(r.Context(), token); err != nil {

@@ -43,6 +43,9 @@ func (r *gormAuditRepository) List(ctx context.Context, filter AuditFilter, opts
 	if filter.ResourceType != "" {
 		q = q.Where("resource_type = ?", filter.ResourceType)
 	}
+	if filter.APITokenID != nil {
+		q = q.Where("api_token_id = ?", filter.APITokenID.String())
+	}
 	if filter.From != nil {
 		q = q.Where("created_at >= ?", filter.From)
 	}
