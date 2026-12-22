@@ -48,6 +48,8 @@ import { lockExplanation, lockLabel } from '@/lib/destinationLocks'
 import { scheduleLabel } from '@/lib/cron'
 import DestinationSheet from '@/components/destinations/DestinationSheet.vue'
 import DestinationRepairSection from '@/components/destinations/DestinationRepairSection.vue'
+import EnabledBadge from '@/components/shared/EnabledBadge.vue'
+import MaintenanceBadge from '@/components/destinations/MaintenanceBadge.vue'
 
 defineOptions({ inheritAttrs: false })
 
@@ -282,12 +284,9 @@ useLiveRefresh((c) => c.type === 'jobs' || (c.type === 'destinations' && (c.id =
                     <template v-else-if="destination">
                         <div class="flex items-center gap-2.5 flex-wrap">
                             <h1 class="text-2xl font-semibold tracking-tight">{{ destination.name }}</h1>
-                            <Badge :variant="destination.enabled ? 'default' : 'secondary'">
-                                {{ destination.enabled ? t('common.enabled') : t('common.disabled') }}
-                            </Badge>
+                            <EnabledBadge :enabled="destination.enabled" />
 <Badge v-if="destination.append_only" variant="outline">{{ t('destinations.appendOnly') }}</Badge>
-                            <Badge v-if="destination.maintenance" variant="outline"
-                                class="border-amber-500/40 text-amber-600 dark:text-amber-400">{{ t('destinationDetail.inMaintenance') }}</Badge>
+                            <MaintenanceBadge v-if="destination.maintenance" :maintenance="destination.maintenance" />
                             <Badge v-if="destination.locks.length" variant="outline">{{ lockLabel(destination.locks) }}</Badge>
                             <Badge v-if="destination.retention_needs_review" variant="destructive">
                                 {{ t('destinations.retentionNeedsReview') }}
