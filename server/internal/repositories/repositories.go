@@ -303,6 +303,16 @@ type DestinationRepository interface {
 	// recent integrity check job.
 	UpdateLastCheck(ctx context.Context, destinationID, jobID uuid.UUID, status string, at time.Time) error
 
+	// ListForStaleness returns every live destination with a retention or
+	// check staleness alert, or with a breach still recorded.
+	ListForStaleness(ctx context.Context) ([]db.Destination, error)
+	// SetStaleSince records (since non-nil) or clears (nil) the breach of the
+	// staleness alert of kind (db.StaleKindRetention or db.StaleKindCheck).
+	// It reports whether it changed anything: recording a breach already
+	// recorded, or clearing one that is not, is a no-op, so two sweeps can
+	// never report the same breach twice.
+	SetStaleSince(ctx context.Context, id uuid.UUID, kind string, since *time.Time) (bool, error)
+
 	// Destination locks (issues #130, #319): the server-side gate on a
 	// destination's repository, instead of relying only on restic's own lock
 	// file (see agent/internal/restic/wrapper.go's withLockRetry, which only
@@ -368,6 +378,14 @@ type PolicyRepository interface {
 	UpdateSchedule(ctx context.Context, id uuid.UUID, lastRunAt, nextRunAt time.Time) error
 	UpdateNextRunAt(ctx context.Context, id uuid.UUID, nextRunAt time.Time) error
 
+	// ListForStaleness returns every live policy with a staleness alert, or
+	// with a breach still recorded.
+	ListForStaleness(ctx context.Context) ([]db.Policy, error)
+	// SetStaleSince records (since non-nil) or clears (nil) the breach of the
+	// policy's staleness alert, and reports whether it changed anything, as
+	// DestinationRepository.SetStaleSince does.
+	SetStaleSince(ctx context.Context, id uuid.UUID, since *time.Time) (bool, error)
+
 	// ActivePoliciesCount returns the count of enabled, non-deleted policies.
 	// Used by telemetry.
 	ActivePoliciesCount(ctx context.Context) int
@@ -423,6 +441,13 @@ type JobRepository interface {
 	// ID, PolicyID, Status, CreatedAt, StartedAt and EndedAt are filled.
 	ListRecentBackupsByPolicies(ctx context.Context, policyIDs []uuid.UUID, perPolicy int) (map[uuid.UUID][]db.Job, error)
 	HasPendingJob(ctx context.Context, policyID uuid.UUID) (bool, error)
+	// LastSucceededBackups returns each policy's most recent succeeded
+	// backup, keyed by policy ID. Policies without one are absent.
+	LastSucceededBackups(ctx context.Context) (map[uuid.UUID]LastRun, error)
+	// LastSucceededByDestination returns, for each destination, its most
+	// recent succeeded job of jobType ("retention", "check"), keyed by
+	// destination ID. Destinations without one are absent.
+	LastSucceededByDestination(ctx context.Context, jobType string) (map[uuid.UUID]LastRun, error)
 	// ListEndedBetween returns the jobs that reached a terminal status with
 	// an end time in (from, to], ordered by start time, for the job report
 	// email. A job still running at to is not included: it ends after to and

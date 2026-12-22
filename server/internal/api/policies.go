@@ -18,6 +18,7 @@ import (
 	"github.com/arkeep-io/arkeep/server/internal/policyutil"
 	"github.com/arkeep-io/arkeep/server/internal/repositories"
 	"github.com/arkeep-io/arkeep/server/internal/scheduler"
+	"github.com/arkeep-io/arkeep/server/internal/staleness"
 )
 
 // PolicyHandler groups all policy-related HTTP handlers.
@@ -73,14 +74,21 @@ type policyResponse struct {
 	ExcludePatterns string `json:"exclude_patterns"`
 	// ResumeInterrupted: resume a backup automatically when the agent reconnects
 	// after having disconnected mid-run.
-	ResumeInterrupted bool                        `json:"resume_interrupted"`
-	NotifyOnSuccess   string                      `json:"notify_on_success"`
-	NotifyOnFailure   string                      `json:"notify_on_failure"`
-	HealthcheckURL    string                      `json:"healthcheck_url"`
-	Destinations      []policyDestinationResponse `json:"destinations"`
-	LastRunAt         *string                     `json:"last_run_at"`
-	NextRunAt         *string                     `json:"next_run_at"`
-	CreatedAt         string                      `json:"created_at"`
+	ResumeInterrupted bool   `json:"resume_interrupted"`
+	NotifyOnSuccess   string `json:"notify_on_success"`
+	NotifyOnFailure   string `json:"notify_on_failure"`
+	HealthcheckURL    string `json:"healthcheck_url"`
+	// StaleAfterHours is the staleness alert setting (-1 automatic, 0 off,
+	// else hours), StaleLimitHours the limit in effect in hours (0 when the
+	// policy is not watched) and StaleSince when the current breach was
+	// reported (null if none).
+	StaleAfterHours int                         `json:"stale_after_hours"`
+	StaleLimitHours int                         `json:"stale_limit_hours"`
+	StaleSince      *string                     `json:"stale_since"`
+	Destinations    []policyDestinationResponse `json:"destinations"`
+	LastRunAt       *string                     `json:"last_run_at"`
+	NextRunAt       *string                     `json:"next_run_at"`
+	CreatedAt       string                      `json:"created_at"`
 	// RecentJobs holds the policy's latest backup runs, newest first. Only
 	// the list endpoint fills it; it is omitted elsewhere.
 	RecentJobs []policyRecentJobResponse `json:"recent_jobs,omitempty"`
@@ -137,8 +145,13 @@ func policyToResponse(p *db.Policy, destinations []repositories.PolicyDestinatio
 		NotifyOnSuccess:   p.NotifyOnSuccess,
 		NotifyOnFailure:   p.NotifyOnFailure,
 		HealthcheckURL:    p.HealthcheckURL,
+		StaleAfterHours:   p.StaleAfterHours,
+		StaleSince:        formatOptionalTime(p.StaleSince),
 		Destinations:      make([]policyDestinationResponse, len(destinations)),
 		CreatedAt:         p.CreatedAt.UTC().Format(time.RFC3339),
+	}
+	if p.Enabled {
+		resp.StaleLimitHours = hours(staleness.Limit(p.StaleAfterHours, p.Schedule, time.Local, time.Now()))
 	}
 
 	for i, pd := range destinations {
@@ -270,8 +283,11 @@ type createPolicyRequest struct {
 	NotifyOnSuccess string `json:"notify_on_success"`
 	NotifyOnFailure string `json:"notify_on_failure"`
 	// HealthcheckURL is an optional Healthchecks.io ping URL (admin only).
-	HealthcheckURL string                    `json:"healthcheck_url"`
-	Destinations   []destinationEntryRequest `json:"destinations"`
+	HealthcheckURL string `json:"healthcheck_url"`
+	// StaleAfterHours is optional: omitted means automatic (db.StaleAuto),
+	// derived from the schedule.
+	StaleAfterHours *int                      `json:"stale_after_hours"`
+	Destinations    []destinationEntryRequest `json:"destinations"`
 }
 
 // destinationEntryRequest represents a single destination entry in a create/update request.
@@ -359,6 +375,10 @@ func (h *PolicyHandler) Create(w http.ResponseWriter, r *http.Request) {
 		NotifyOnSuccess:   req.NotifyOnSuccess,
 		NotifyOnFailure:   req.NotifyOnFailure,
 		HealthcheckURL:    req.HealthcheckURL,
+		StaleAfterHours:   db.StaleAuto,
+	}
+	if req.StaleAfterHours != nil {
+		policy.StaleAfterHours = *req.StaleAfterHours
 	}
 
 	if err := h.repo.CreateWithDestinations(r.Context(), policy, dests); err != nil {
@@ -503,6 +523,7 @@ type updatePolicyRequest struct {
 	NotifyOnSuccess   *string                   `json:"notify_on_success"`
 	NotifyOnFailure   *string                   `json:"notify_on_failure"`
 	HealthcheckURL    *string                   `json:"healthcheck_url"`
+	StaleAfterHours   *int                      `json:"stale_after_hours"`
 	Destinations      []destinationEntryRequest `json:"destinations"`
 }
 
@@ -647,6 +668,13 @@ func (h *PolicyHandler) Update(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.ExcludePatterns != nil {
 		policy.ExcludePatterns = normalizeJSONArray(*req.ExcludePatterns)
+	}
+	if req.StaleAfterHours != nil {
+		if err := validateStaleAfterHours(*req.StaleAfterHours); err != nil {
+			ErrBadRequest(w, "stale_after_hours: "+err.Error())
+			return
+		}
+		policy.StaleAfterHours = *req.StaleAfterHours
 	}
 
 	var dests []db.PolicyDestination // nil leaves the destinations unchanged
@@ -842,6 +870,11 @@ func validateCreatePolicy(req *createPolicyRequest) error {
 	if req.HealthcheckURL != "" {
 		if err := healthcheck.ValidateURL(req.HealthcheckURL); err != nil {
 			return err
+		}
+	}
+	if req.StaleAfterHours != nil {
+		if err := validateStaleAfterHours(*req.StaleAfterHours); err != nil {
+			return errors.New("stale_after_hours: " + err.Error())
 		}
 	}
 	return nil
