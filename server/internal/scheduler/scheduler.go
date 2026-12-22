@@ -769,13 +769,16 @@ func (s *Scheduler) startBackup(ctx context.Context, job *db.Job, policy *db.Pol
 		}
 
 		destIDs = append(destIDs, pd.DestinationID)
+		// A backup only ever gets the backup credentials, never the
+		// maintenance ones that can delete (ADR 0030).
+		backupDest := destutil.ForRole(dest, destutil.RoleBackup)
 		destPayloads = append(destPayloads, destinationPayload{
 			DestinationID: dest.ID.String(),
 			Type:          dest.Type,
-			RepoURL:       destutil.BuildRepoURL(dest),
-			Credentials:   string(dest.Credentials), // decrypted by EncryptedString scanner
-			Config:        dest.Config,
-			Env:           destutil.BuildEnv(dest),
+			RepoURL:       destutil.BuildRepoURL(backupDest),
+			Credentials:   string(backupDest.Credentials), // decrypted by EncryptedString scanner
+			Config:        backupDest.Config,
+			Env:           destutil.BuildEnv(backupDest),
 			Priority:      pd.Priority,
 			RepoMustExist: dest.RepoInitializedAt != nil,
 		})

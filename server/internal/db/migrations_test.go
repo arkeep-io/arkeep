@@ -471,7 +471,7 @@ func TestSQLiteMigration_DestinationLocks(t *testing.T) {
 	jobs := map[string]*Job{}
 	for name, h := range holders {
 		d := &Destination{Name: name, Type: "local", Config: `{"path":"/r"}`, Enabled: true}
-		if err := gdb.Create(d).Error; err != nil {
+		if err := gdb.Omit("maintenance_credentials").Create(d).Error; err != nil { // from 000050 on
 			t.Fatalf("create destination: %v", err)
 		}
 		j := &Job{AgentID: agent.ID, Type: h.jobType, Status: h.status}
@@ -692,7 +692,7 @@ func TestSQLiteMigration_DestinationRepoInitialized(t *testing.T) {
 	dests := map[string]*Destination{}
 	for _, name := range []string{"backed-up", "command", "sized", "snapshot", "failed", "new"} {
 		d := &Destination{Name: name, Type: "local", Config: `{"path":"/r"}`, Enabled: true}
-		if err := gdb.Create(d).Error; err != nil {
+		if err := gdb.Omit("maintenance_credentials").Create(d).Error; err != nil { // from 000050 on
 			t.Fatalf("create destination: %v", err)
 		}
 		dests[name] = d
@@ -860,7 +860,7 @@ func TestSQLiteMigration_SnapshotSummary(t *testing.T) {
 	}
 
 	dest := &Destination{Name: "dest", Type: "local", Config: `{"path":"/r"}`, Enabled: true}
-	if err := gdb.Create(dest).Error; err != nil {
+	if err := gdb.Omit("maintenance_credentials").Create(dest).Error; err != nil { // from 000050 on
 		t.Fatalf("create destination: %v", err)
 	}
 	snap := &Snapshot{DestinationID: dest.ID, SnapshotID: "abc", SizeBytes: 10, SnapshotAt: time.Now().UTC()}
@@ -877,6 +877,57 @@ func TestSQLiteMigration_SnapshotSummary(t *testing.T) {
 	}
 	if got.SnapshotSummary != (SnapshotSummary{}) || got.SizeBytes != 10 {
 		t.Errorf("existing snapshot after Up: summary %+v, size %d; want an unknown summary and the size kept", got.SnapshotSummary, got.SizeBytes)
+	}
+}
+
+// TestSQLiteMigration_DestinationMaintenanceCredentials checks that 000050
+// adds maintenance_credentials empty to existing destinations, so every job
+// keeps the one credential set it had, and that its down migration removes the
+// column again.
+func TestSQLiteMigration_DestinationMaintenanceCredentials(t *testing.T) {
+	if err := InitEncryption(bytes.Repeat([]byte("k"), 32)); err != nil {
+		t.Fatalf("InitEncryption: %v", err)
+	}
+	gdb, err := New(Config{
+		Driver:   "sqlite",
+		DSN:      "file:" + t.TempDir() + "/maintenance-credentials.db",
+		Logger:   zap.NewNop(),
+		LogLevel: gormlogger.Silent,
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	sqlDB, err := gdb.DB()
+	if err != nil {
+		t.Fatalf("sql.DB: %v", err)
+	}
+	m := newSQLiteMigrator(t, sqlDB)
+	// The migration before 000050 on develop (renumber with it at merge time).
+	if err := m.Migrate(48); err != nil {
+		t.Fatalf("down 000050: %v", err)
+	}
+	if gdb.Migrator().HasColumn(&Destination{}, "maintenance_credentials") {
+		t.Fatal("down migration kept destinations.maintenance_credentials")
+	}
+
+	dest := &Destination{Name: "s3", Type: "s3", Config: `{"bucket":"b","endpoint":"e"}`, Enabled: true,
+		Credentials: EncryptedString(`{"access_key":"k","secret_key":"s"}`)}
+	if err := gdb.Omit("maintenance_credentials").Create(dest).Error; err != nil {
+		t.Fatalf("create destination: %v", err)
+	}
+
+	if err := m.Up(); err != nil {
+		t.Fatalf("Up: %v", err)
+	}
+	var got Destination
+	if err := gdb.First(&got, "id = ?", dest.ID).Error; err != nil {
+		t.Fatalf("load destination: %v", err)
+	}
+	if got.MaintenanceCredentials != "" {
+		t.Errorf("existing destination after Up: maintenance credentials %q, want none", got.MaintenanceCredentials)
+	}
+	if got.Credentials != dest.Credentials {
+		t.Errorf("existing destination after Up: credentials changed")
 	}
 }
 

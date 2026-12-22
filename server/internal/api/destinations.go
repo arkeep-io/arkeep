@@ -85,6 +85,11 @@ type destinationResponse struct {
 	// password itself — credentials are write-only, like everywhere else in
 	// this API.
 	HasRepoPassword bool `json:"has_repo_password"`
+	// HasMaintenanceCredentials reports whether this destination has a
+	// separate maintenance credential set (ADR 0030): only its maintenance
+	// agent then receives credentials meant to delete, and backups get the
+	// others. Never the credentials themselves.
+	HasMaintenanceCredentials bool `json:"has_maintenance_credentials"`
 
 	// Retention — issue #130: one configuration per destination, applied
 	// uniformly to every policy's own snapshot-tag pool here.
@@ -225,6 +230,7 @@ func destinationToResponse(d *db.Destination, policyCount int64, agent maintenan
 		PolicyCount:          policyCount,
 		Locks:                make([]destinationLockResponse, 0, len(locks)),
 	}
+	resp.HasMaintenanceCredentials = destutil.HasMaintenanceCredentials(d)
 	if d.LastCheckAt != nil {
 		resp.LastCheckAt = d.LastCheckAt.UTC().Format(time.RFC3339)
 	}
@@ -353,6 +359,11 @@ type createDestinationRequest struct {
 	ImportAgentID      string `json:"import_agent_id,omitempty"`
 	ImportRepoPassword string `json:"import_repo_password,omitempty"`
 
+	// MaintenanceCredentials is the optional credential set of the
+	// maintenance agent's jobs (ADR 0030), JSON, stored encrypted. s3 and
+	// rest only; blank means none.
+	MaintenanceCredentials string `json:"maintenance_credentials"`
+
 	// Retention — issue #130, all optional at creation (defaults: disabled).
 	RetentionLast     int    `json:"retention_last"`
 	RetentionHourly   int    `json:"retention_hourly"`
@@ -404,6 +415,14 @@ func (h *DestinationHandler) Create(w http.ResponseWriter, r *http.Request) {
 	if err := destutil.ValidateCredentials(req.Type, req.Credentials); err != nil {
 		ErrBadRequest(w, err.Error())
 		return
+	}
+	if hasNonEmptyCredential(req.MaintenanceCredentials) {
+		if err := destutil.ValidateMaintenanceCredentials(req.Type, req.MaintenanceCredentials, req.Credentials); err != nil {
+			ErrBadRequest(w, err.Error())
+			return
+		}
+	} else {
+		req.MaintenanceCredentials = ""
 	}
 	if req.RetentionEnabled && req.AppendOnly {
 		ErrBadRequest(w, "retention cannot be enabled on an append-only destination")
@@ -476,6 +495,7 @@ func (h *DestinationHandler) Create(w http.ResponseWriter, r *http.Request) {
 		CheckMode:          req.CheckMode,
 		CheckSubsetPercent: req.CheckSubsetPercent,
 	}
+	dest.MaintenanceCredentials = db.EncryptedString(req.MaintenanceCredentials)
 
 	ctx := r.Context()
 
@@ -554,7 +574,9 @@ func (h *DestinationHandler) Create(w http.ResponseWriter, r *http.Request) {
 		resp.Import = &imp
 	}
 
-	logAudit(r, h.auditRepo, h.logger, "destination.create", "destination", dest.ID.String(), map[string]any{"name": dest.Name, "type": dest.Type})
+	logAudit(r, h.auditRepo, h.logger, "destination.create", "destination", dest.ID.String(), map[string]any{
+		"name": dest.Name, "type": dest.Type, "maintenance_credentials": destutil.HasMaintenanceCredentials(dest),
+	})
 	Created(w, resp)
 }
 
@@ -590,6 +612,12 @@ type updateDestinationRequest struct {
 	Credentials *string `json:"credentials"`
 	Config      *string `json:"config"`
 	Enabled     *bool   `json:"enabled"`
+	// MaintenanceCredentials replaces the maintenance credential set (ADR
+	// 0030); blank keeps the stored one, like Credentials.
+	// RemoveMaintenanceCredentials deletes it, so every job uses Credentials
+	// again. The two cannot be combined.
+	MaintenanceCredentials       *string `json:"maintenance_credentials"`
+	RemoveMaintenanceCredentials bool    `json:"remove_maintenance_credentials"`
 
 	// Retention — issue #130. All optional; only non-nil values are applied.
 	RetentionLast     *int    `json:"retention_last"`
@@ -662,6 +690,33 @@ func (h *DestinationHandler) Update(w http.ResponseWriter, r *http.Request) {
 	if newCredentials {
 		dest.Credentials = db.EncryptedString(*req.Credentials)
 	}
+	// Maintenance credentials (ADR 0030): replaced, removed or kept.
+	newMaintenance := req.MaintenanceCredentials != nil && hasNonEmptyCredential(*req.MaintenanceCredentials)
+	if newMaintenance && req.RemoveMaintenanceCredentials {
+		ErrBadRequest(w, "maintenance_credentials and remove_maintenance_credentials cannot be combined")
+		return
+	}
+	oldMaintenanceHost := destutil.MaintenanceCredentialHost(dest)
+	maintenanceChange := ""
+	switch {
+	case newMaintenance:
+		if err := destutil.ValidateMaintenanceCredentials(dest.Type, *req.MaintenanceCredentials, string(dest.Credentials)); err != nil {
+			ErrBadRequest(w, err.Error())
+			return
+		}
+		dest.MaintenanceCredentials = db.EncryptedString(*req.MaintenanceCredentials)
+		maintenanceChange = "set"
+	case req.RemoveMaintenanceCredentials:
+		if dest.MaintenanceCredentials != "" {
+			maintenanceChange = "removed"
+		}
+		dest.MaintenanceCredentials = ""
+	case newCredentials && destutil.HasMaintenanceCredentials(dest) &&
+		destutil.SameIdentity(dest.Type, string(dest.Credentials), string(dest.MaintenanceCredentials)):
+		// New backup credentials must not be the stored maintenance ones.
+		ErrBadRequest(w, destutil.ErrMaintenanceCredentialsSame.Error())
+		return
+	}
 	oldRepoURL := destutil.BuildRepoURL(dest)
 	oldHost := destutil.CredentialHost(dest)
 	if req.Config != nil {
@@ -673,6 +728,14 @@ func (h *DestinationHandler) Update(w http.ResponseWriter, r *http.Request) {
 	newHost := destutil.CredentialHost(dest)
 	if newHost != oldHost && !newCredentials && hasNonEmptyCredential(string(dest.Credentials)) {
 		ErrBadRequest(w, "the server changed: enter the credentials again for "+newHost)
+		return
+	}
+	// The same holds for kept maintenance credentials: those without their
+	// own address follow the configured one.
+	keptMaintenance := !newMaintenance && !req.RemoveMaintenanceCredentials
+	if newMaintenanceHost := destutil.MaintenanceCredentialHost(dest); keptMaintenance && oldMaintenanceHost != "" &&
+		newMaintenanceHost != oldMaintenanceHost {
+		ErrBadRequest(w, "the server changed: enter the maintenance credentials again for "+newMaintenanceHost)
 		return
 	}
 	// A new location holds a new repository, which the next backup creates.
@@ -808,7 +871,10 @@ func (h *DestinationHandler) Update(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	logAudit(r, h.auditRepo, h.logger, "destination.update", "destination", id.String(), map[string]any{"name": dest.Name, "retention_updated": retentionTouched, "location_changed": repoMoved, "host": newHost})
+	logAudit(r, h.auditRepo, h.logger, "destination.update", "destination", id.String(), map[string]any{
+		"name": dest.Name, "retention_updated": retentionTouched, "location_changed": repoMoved, "host": newHost,
+		"maintenance_credentials": maintenanceChange,
+	})
 	Ok(w, h.singleDestinationResponse(r.Context(), dest))
 }
 

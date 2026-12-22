@@ -240,6 +240,14 @@ type Destination struct {
 	Credentials EncryptedString `gorm:"type:text"`              // JSON, encrypted
 	Config      string          `gorm:"type:text;default:'{}'"` // JSON, not sensitive
 	Enabled     bool            `gorm:"not null;default:true"`
+	// MaintenanceCredentials is an optional second credential set (JSON,
+	// encrypted), the one allowed to delete from the repository (ADR 0030).
+	// When it is set, only the jobs of the maintenance agent (RetentionAgentID:
+	// retention sweeps, integrity checks, repairs) receive it, and backups
+	// keep Credentials, which can then be credentials without delete rights.
+	// Empty means every job uses Credentials, as before. Accepted for s3 and
+	// rest destinations only; see destutil.ForRole.
+	MaintenanceCredentials EncryptedString `gorm:"type:text"`
 	// RepoSizeBytes is the real deduplicated on-disk size of this destination's
 	// restic repository (from `restic stats --mode raw-data`), refreshed after
 	// each backup. Zero until the first backup or import completes.

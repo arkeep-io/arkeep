@@ -37,7 +37,8 @@ func TestDelete_LeavesNoSecretInDatabaseFile(t *testing.T) {
 	// size of an SFTP private key, which spill into overflow pages.
 	key := strings.Repeat("private-key-material-", 150)
 	dest := &db.Destination{Name: "sftp", Type: "sftp", Config: "{}", Enabled: true,
-		Credentials: db.EncryptedString(`{"private_key":"` + key + `"}`), RepoPassword: "destination-repo-password"}
+		Credentials: db.EncryptedString(`{"private_key":"` + key + `"}`), RepoPassword: "destination-repo-password",
+		MaintenanceCredentials: db.EncryptedString(`{"access_key":"MAINT","secret_key":"` + strings.Repeat("maintenance-", 50) + `"}`)}
 	other := &db.Destination{Name: "kept", Type: "local", Config: "{}", Enabled: true,
 		Credentials: db.EncryptedString(`{"note":"` + strings.Repeat("live-", 200) + `"}`)}
 	for _, d := range []*db.Destination{dest, other} {
@@ -55,15 +56,15 @@ func TestDelete_LeavesNoSecretInDatabaseFile(t *testing.T) {
 	}
 
 	// The ciphertexts as stored, i.e. what an attacker would look for.
-	var stored struct{ Credentials, RepoPassword string }
-	if err := gdb.Raw(`SELECT credentials, repo_password FROM destinations WHERE id = ?`, dest.ID).Scan(&stored).Error; err != nil {
+	var stored struct{ Credentials, MaintenanceCredentials, RepoPassword string }
+	if err := gdb.Raw(`SELECT credentials, maintenance_credentials, repo_password FROM destinations WHERE id = ?`, dest.ID).Scan(&stored).Error; err != nil {
 		t.Fatalf("read destination ciphertexts: %v", err)
 	}
 	var policyCipher string
 	if err := gdb.Raw(`SELECT repo_password FROM policies WHERE id = ?`, policy.ID).Scan(&policyCipher).Error; err != nil {
 		t.Fatalf("read policy ciphertext: %v", err)
 	}
-	for name, c := range map[string]string{"credentials": stored.Credentials, "repo password": stored.RepoPassword, "policy repo password": policyCipher} {
+	for name, c := range map[string]string{"credentials": stored.Credentials, "maintenance credentials": stored.MaintenanceCredentials, "repo password": stored.RepoPassword, "policy repo password": policyCipher} {
 		if c == "" {
 			t.Fatalf("%s ciphertext is empty before delete", name)
 		}
@@ -87,7 +88,7 @@ func TestDelete_LeavesNoSecretInDatabaseFile(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read database file: %v", err)
 	}
-	for name, c := range map[string]string{"credentials": stored.Credentials, "repo password": stored.RepoPassword, "policy repo password": policyCipher} {
+	for name, c := range map[string]string{"credentials": stored.Credentials, "maintenance credentials": stored.MaintenanceCredentials, "repo password": stored.RepoPassword, "policy repo password": policyCipher} {
 		// Any 40-character run of the ciphertext is enough to find it.
 		if bytes.Contains(file, []byte(c[:40])) {
 			t.Errorf("%s ciphertext still present in the database file after delete", name)
