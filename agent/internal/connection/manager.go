@@ -543,9 +543,12 @@ func (m *Manager) register(ctx context.Context, client proto.AgentServiceClient)
 	// rclone are embedded in the agent, so only Docker varies. Repair tells
 	// the server that this agent handles JOB_TYPE_REPAIR (ADR 0026): the
 	// embedded restic, pinned at build time, has the repair commands.
+	// RepositoryRetention tells it that this agent runs the repository-wide
+	// retention pass and handles JOB_TYPE_FORGET_PREVIEW (issue #559).
 	caps := &proto.AgentCapabilities{
-		Docker: m.cfg.DockerAvailable,
-		Repair: true,
+		Docker:              m.cfg.DockerAvailable,
+		Repair:              true,
+		RepositoryRetention: true,
 	}
 
 	resp, err := client.Register(ctx, &proto.RegisterRequest{
@@ -641,6 +644,14 @@ func (m *Manager) jobStreamLoop(ctx context.Context, client proto.AgentServiceCl
 		// returns all snapshot metadata via ReportSnapshotImport, without creating a job.
 		if assignment.Type == proto.JobType_JOB_TYPE_IMPORT_SNAPSHOTS {
 			go m.handleSnapshotImportRequest(assignment.JobId, agentID, assignment.Payload)
+			continue
+		}
+
+		// FORGET_PREVIEW is a synthetic request that runs restic forget
+		// --dry-run and returns what the repository-wide retention pass would
+		// remove via ReportForgetPreview, without creating a job.
+		if assignment.Type == proto.JobType_JOB_TYPE_FORGET_PREVIEW {
+			go m.handleForgetPreviewRequest(assignment.JobId, agentID, assignment.Payload)
 			continue
 		}
 

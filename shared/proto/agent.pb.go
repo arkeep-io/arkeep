@@ -66,6 +66,11 @@ const (
 	// maintenance agent while the destination is in maintenance. An agent that
 	// does not know this type rejects it as unsupported.
 	JobType_JOB_TYPE_REPAIR JobType = 10
+	// JOB_TYPE_FORGET_PREVIEW is a synthetic, non-persisted job type used to
+	// preview the repository-wide retention pass of a destination with
+	// `restic forget --dry-run --no-lock`, which changes nothing. The job_id
+	// carries a correlation_id; the agent responds via ReportForgetPreview.
+	JobType_JOB_TYPE_FORGET_PREVIEW JobType = 11
 )
 
 // Enum value maps for JobType.
@@ -82,6 +87,7 @@ var (
 		8:  "JOB_TYPE_CANCEL",
 		9:  "JOB_TYPE_DOWNLOAD_SNAPSHOT_FILE",
 		10: "JOB_TYPE_REPAIR",
+		11: "JOB_TYPE_FORGET_PREVIEW",
 	}
 	JobType_value = map[string]int32{
 		"JOB_TYPE_UNSPECIFIED":            0,
@@ -95,6 +101,7 @@ var (
 		"JOB_TYPE_CANCEL":                 8,
 		"JOB_TYPE_DOWNLOAD_SNAPSHOT_FILE": 9,
 		"JOB_TYPE_REPAIR":                 10,
+		"JOB_TYPE_FORGET_PREVIEW":         11,
 	}
 )
 
@@ -368,9 +375,15 @@ type AgentCapabilities struct {
 	// repair is true when the agent's restic runs the repair commands (restic
 	// 0.16 or later) and the agent handles JOB_TYPE_REPAIR. The server refuses a
 	// repair on a maintenance agent that does not report it.
-	Repair        bool `protobuf:"varint,4,opt,name=repair,proto3" json:"repair,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Repair bool `protobuf:"varint,4,opt,name=repair,proto3" json:"repair,omitempty"`
+	// repository_retention is true when the agent runs the repository-wide
+	// retention pass of a sweep (the "repository" field of a JOB_TYPE_FORGET
+	// payload) and handles JOB_TYPE_FORGET_PREVIEW. The server refuses the
+	// repository retention scope on a maintenance agent that does not report
+	// it: an older agent would ignore the field and skip the pass.
+	RepositoryRetention bool `protobuf:"varint,5,opt,name=repository_retention,json=repositoryRetention,proto3" json:"repository_retention,omitempty"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
 }
 
 func (x *AgentCapabilities) Reset() {
@@ -413,6 +426,13 @@ func (x *AgentCapabilities) GetDocker() bool {
 func (x *AgentCapabilities) GetRepair() bool {
 	if x != nil {
 		return x.Repair
+	}
+	return false
+}
+
+func (x *AgentCapabilities) GetRepositoryRetention() bool {
+	if x != nil {
+		return x.RepositoryRetention
 	}
 	return false
 }
@@ -2247,6 +2267,238 @@ func (x *SnapshotReconcileResponse) GetDeleted() int64 {
 	return 0
 }
 
+// ForgetPreviewGroup is one group of snapshots restic applied the keep rules
+// to, as `restic forget --group-by` formed it. host, paths and tags are empty
+// when the grouping does not include them.
+type ForgetPreviewGroup struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Host  string                 `protobuf:"bytes,1,opt,name=host,proto3" json:"host,omitempty"`
+	Paths []string               `protobuf:"bytes,2,rep,name=paths,proto3" json:"paths,omitempty"`
+	Tags  []string               `protobuf:"bytes,3,rep,name=tags,proto3" json:"tags,omitempty"`
+	// keep_count and remove_count count the snapshots of the group restic
+	// would keep and remove.
+	KeepCount   int64 `protobuf:"varint,4,opt,name=keep_count,json=keepCount,proto3" json:"keep_count,omitempty"`
+	RemoveCount int64 `protobuf:"varint,5,opt,name=remove_count,json=removeCount,proto3" json:"remove_count,omitempty"`
+	// remove lists the snapshots that would be removed, oldest first. It can
+	// hold fewer than remove_count entries: see ForgetPreviewReport.truncated.
+	Remove []*ImportedSnapshotInfo `protobuf:"bytes,6,rep,name=remove,proto3" json:"remove,omitempty"`
+	// remove_policy_count is how many of the snapshots to remove carry an
+	// Arkeep "policy:" tag, i.e. were made by a policy rather than imported.
+	RemovePolicyCount int64 `protobuf:"varint,7,opt,name=remove_policy_count,json=removePolicyCount,proto3" json:"remove_policy_count,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
+}
+
+func (x *ForgetPreviewGroup) Reset() {
+	*x = ForgetPreviewGroup{}
+	mi := &file_agent_proto_msgTypes[28]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ForgetPreviewGroup) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ForgetPreviewGroup) ProtoMessage() {}
+
+func (x *ForgetPreviewGroup) ProtoReflect() protoreflect.Message {
+	mi := &file_agent_proto_msgTypes[28]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ForgetPreviewGroup.ProtoReflect.Descriptor instead.
+func (*ForgetPreviewGroup) Descriptor() ([]byte, []int) {
+	return file_agent_proto_rawDescGZIP(), []int{28}
+}
+
+func (x *ForgetPreviewGroup) GetHost() string {
+	if x != nil {
+		return x.Host
+	}
+	return ""
+}
+
+func (x *ForgetPreviewGroup) GetPaths() []string {
+	if x != nil {
+		return x.Paths
+	}
+	return nil
+}
+
+func (x *ForgetPreviewGroup) GetTags() []string {
+	if x != nil {
+		return x.Tags
+	}
+	return nil
+}
+
+func (x *ForgetPreviewGroup) GetKeepCount() int64 {
+	if x != nil {
+		return x.KeepCount
+	}
+	return 0
+}
+
+func (x *ForgetPreviewGroup) GetRemoveCount() int64 {
+	if x != nil {
+		return x.RemoveCount
+	}
+	return 0
+}
+
+func (x *ForgetPreviewGroup) GetRemove() []*ImportedSnapshotInfo {
+	if x != nil {
+		return x.Remove
+	}
+	return nil
+}
+
+func (x *ForgetPreviewGroup) GetRemovePolicyCount() int64 {
+	if x != nil {
+		return x.RemovePolicyCount
+	}
+	return 0
+}
+
+// ForgetPreviewReport is sent by the agent in response to a
+// JOB_TYPE_FORGET_PREVIEW assignment.
+type ForgetPreviewReport struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// agent_id identifies the reporting agent.
+	AgentId string `protobuf:"bytes,1,opt,name=agent_id,json=agentId,proto3" json:"agent_id,omitempty"`
+	// correlation_id echoes the job_id from the JobAssignment.
+	CorrelationId string `protobuf:"bytes,2,opt,name=correlation_id,json=correlationId,proto3" json:"correlation_id,omitempty"`
+	// groups are the groups restic formed, in restic's order.
+	Groups []*ForgetPreviewGroup `protobuf:"bytes,3,rep,name=groups,proto3" json:"groups,omitempty"`
+	// truncated is set when the agent listed fewer snapshots to remove than
+	// the groups' remove_count add up to, to keep the report bounded. The
+	// counts are always complete.
+	Truncated bool `protobuf:"varint,4,opt,name=truncated,proto3" json:"truncated,omitempty"`
+	// error is set when the preview failed (wrong password, repository not
+	// found, invalid settings). An empty string means success.
+	Error         string `protobuf:"bytes,5,opt,name=error,proto3" json:"error,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ForgetPreviewReport) Reset() {
+	*x = ForgetPreviewReport{}
+	mi := &file_agent_proto_msgTypes[29]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ForgetPreviewReport) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ForgetPreviewReport) ProtoMessage() {}
+
+func (x *ForgetPreviewReport) ProtoReflect() protoreflect.Message {
+	mi := &file_agent_proto_msgTypes[29]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ForgetPreviewReport.ProtoReflect.Descriptor instead.
+func (*ForgetPreviewReport) Descriptor() ([]byte, []int) {
+	return file_agent_proto_rawDescGZIP(), []int{29}
+}
+
+func (x *ForgetPreviewReport) GetAgentId() string {
+	if x != nil {
+		return x.AgentId
+	}
+	return ""
+}
+
+func (x *ForgetPreviewReport) GetCorrelationId() string {
+	if x != nil {
+		return x.CorrelationId
+	}
+	return ""
+}
+
+func (x *ForgetPreviewReport) GetGroups() []*ForgetPreviewGroup {
+	if x != nil {
+		return x.Groups
+	}
+	return nil
+}
+
+func (x *ForgetPreviewReport) GetTruncated() bool {
+	if x != nil {
+		return x.Truncated
+	}
+	return false
+}
+
+func (x *ForgetPreviewReport) GetError() string {
+	if x != nil {
+		return x.Error
+	}
+	return ""
+}
+
+// ForgetPreviewResponse acknowledges receipt of the forget preview report.
+type ForgetPreviewResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Ok            bool                   `protobuf:"varint,1,opt,name=ok,proto3" json:"ok,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ForgetPreviewResponse) Reset() {
+	*x = ForgetPreviewResponse{}
+	mi := &file_agent_proto_msgTypes[30]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ForgetPreviewResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ForgetPreviewResponse) ProtoMessage() {}
+
+func (x *ForgetPreviewResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_agent_proto_msgTypes[30]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ForgetPreviewResponse.ProtoReflect.Descriptor instead.
+func (*ForgetPreviewResponse) Descriptor() ([]byte, []int) {
+	return file_agent_proto_rawDescGZIP(), []int{30}
+}
+
+func (x *ForgetPreviewResponse) GetOk() bool {
+	if x != nil {
+		return x.Ok
+	}
+	return false
+}
+
 var File_agent_proto protoreflect.FileDescriptor
 
 const file_agent_proto_rawDesc = "" +
@@ -2260,10 +2512,11 @@ const file_agent_proto_rawDesc = "" +
 	"\fcapabilities\x18\x05 \x01(\v2\x18.agent.AgentCapabilitiesR\fcapabilities\x12\x19\n" +
 	"\bagent_id\x18\x06 \x01(\tR\aagentId\x12%\n" +
 	"\x0erestic_version\x18\a \x01(\tR\rresticVersion\x12%\n" +
-	"\x0erclone_version\x18\b \x01(\tR\rrcloneVersion\"_\n" +
+	"\x0erclone_version\x18\b \x01(\tR\rrcloneVersion\"\x92\x01\n" +
 	"\x11AgentCapabilities\x12\x16\n" +
 	"\x06docker\x18\x01 \x01(\bR\x06docker\x12\x16\n" +
-	"\x06repair\x18\x04 \x01(\bR\x06repairJ\x04\b\x02\x10\x03J\x04\b\x03\x10\x04R\x06resticR\x06rclone\"L\n" +
+	"\x06repair\x18\x04 \x01(\bR\x06repair\x121\n" +
+	"\x14repository_retention\x18\x05 \x01(\bR\x13repositoryRetentionJ\x04\b\x02\x10\x03J\x04\b\x03\x10\x04R\x06resticR\x06rclone\"L\n" +
 	"\x10RegisterResponse\x12\x19\n" +
 	"\bagent_id\x18\x01 \x01(\tR\aagentId\x12\x1d\n" +
 	"\n" +
@@ -2391,7 +2644,24 @@ const file_agent_proto_rawDesc = "" +
 	"\tlisted_at\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\blistedAt\x12&\n" +
 	"\x0frepo_size_bytes\x18\x06 \x01(\x03R\rrepoSizeBytes\"5\n" +
 	"\x19SnapshotReconcileResponse\x12\x18\n" +
-	"\adeleted\x18\x01 \x01(\x03R\adeleted*\xa3\x02\n" +
+	"\adeleted\x18\x01 \x01(\x03R\adeleted\"\xf9\x01\n" +
+	"\x12ForgetPreviewGroup\x12\x12\n" +
+	"\x04host\x18\x01 \x01(\tR\x04host\x12\x14\n" +
+	"\x05paths\x18\x02 \x03(\tR\x05paths\x12\x12\n" +
+	"\x04tags\x18\x03 \x03(\tR\x04tags\x12\x1d\n" +
+	"\n" +
+	"keep_count\x18\x04 \x01(\x03R\tkeepCount\x12!\n" +
+	"\fremove_count\x18\x05 \x01(\x03R\vremoveCount\x123\n" +
+	"\x06remove\x18\x06 \x03(\v2\x1b.agent.ImportedSnapshotInfoR\x06remove\x12.\n" +
+	"\x13remove_policy_count\x18\a \x01(\x03R\x11removePolicyCount\"\xbe\x01\n" +
+	"\x13ForgetPreviewReport\x12\x19\n" +
+	"\bagent_id\x18\x01 \x01(\tR\aagentId\x12%\n" +
+	"\x0ecorrelation_id\x18\x02 \x01(\tR\rcorrelationId\x121\n" +
+	"\x06groups\x18\x03 \x03(\v2\x19.agent.ForgetPreviewGroupR\x06groups\x12\x1c\n" +
+	"\ttruncated\x18\x04 \x01(\bR\ttruncated\x12\x14\n" +
+	"\x05error\x18\x05 \x01(\tR\x05error\"'\n" +
+	"\x15ForgetPreviewResponse\x12\x0e\n" +
+	"\x02ok\x18\x01 \x01(\bR\x02ok*\xc0\x02\n" +
 	"\aJobType\x12\x18\n" +
 	"\x14JOB_TYPE_UNSPECIFIED\x10\x00\x12\x13\n" +
 	"\x0fJOB_TYPE_BACKUP\x10\x01\x12\x13\n" +
@@ -2404,7 +2674,8 @@ const file_agent_proto_rawDesc = "" +
 	"\x0fJOB_TYPE_CANCEL\x10\b\x12#\n" +
 	"\x1fJOB_TYPE_DOWNLOAD_SNAPSHOT_FILE\x10\t\x12\x13\n" +
 	"\x0fJOB_TYPE_REPAIR\x10\n" +
-	"*\x8a\x01\n" +
+	"\x12\x1b\n" +
+	"\x17JOB_TYPE_FORGET_PREVIEW\x10\v*\x8a\x01\n" +
 	"\tJobStatus\x12\x1a\n" +
 	"\x16JOB_STATUS_UNSPECIFIED\x10\x00\x12\x16\n" +
 	"\x12JOB_STATUS_RUNNING\x10\x01\x12\x18\n" +
@@ -2416,7 +2687,7 @@ const file_agent_proto_rawDesc = "" +
 	"\x0fLOG_LEVEL_DEBUG\x10\x01\x12\x12\n" +
 	"\x0eLOG_LEVEL_INFO\x10\x02\x12\x12\n" +
 	"\x0eLOG_LEVEL_WARN\x10\x03\x12\x13\n" +
-	"\x0fLOG_LEVEL_ERROR\x10\x042\xcb\x06\n" +
+	"\x0fLOG_LEVEL_ERROR\x10\x042\x9c\a\n" +
 	"\fAgentService\x12;\n" +
 	"\bRegister\x12\x16.agent.RegisterRequest\x1a\x17.agent.RegisterResponse\x12>\n" +
 	"\tHeartbeat\x12\x17.agent.HeartbeatRequest\x1a\x18.agent.HeartbeatResponse\x12>\n" +
@@ -2430,7 +2701,8 @@ const file_agent_proto_rawDesc = "" +
 	"\x14ReportSnapshotBrowse\x12\x1b.agent.SnapshotBrowseReport\x1a\x1d.agent.SnapshotBrowseResponse\x12R\n" +
 	"\x14ReportSnapshotImport\x12\x1b.agent.SnapshotImportReport\x1a\x1d.agent.SnapshotImportResponse\x12T\n" +
 	"\x16UploadSnapshotDownload\x12\x1c.agent.SnapshotDownloadChunk\x1a\x1a.agent.SnapshotDownloadAck(\x01\x12[\n" +
-	"\x17ReportSnapshotReconcile\x12\x1e.agent.SnapshotReconcileReport\x1a .agent.SnapshotReconcileResponseB*Z(github.com/arkeep-io/arkeep/shared/protob\x06proto3"
+	"\x17ReportSnapshotReconcile\x12\x1e.agent.SnapshotReconcileReport\x1a .agent.SnapshotReconcileResponse\x12O\n" +
+	"\x13ReportForgetPreview\x12\x1a.agent.ForgetPreviewReport\x1a\x1c.agent.ForgetPreviewResponseB*Z(github.com/arkeep-io/arkeep/shared/protob\x06proto3"
 
 var (
 	file_agent_proto_rawDescOnce sync.Once
@@ -2445,7 +2717,7 @@ func file_agent_proto_rawDescGZIP() []byte {
 }
 
 var file_agent_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
-var file_agent_proto_msgTypes = make([]protoimpl.MessageInfo, 28)
+var file_agent_proto_msgTypes = make([]protoimpl.MessageInfo, 31)
 var file_agent_proto_goTypes = []any{
 	(JobType)(0),                      // 0: agent.JobType
 	(JobStatus)(0),                    // 1: agent.JobStatus
@@ -2478,52 +2750,59 @@ var file_agent_proto_goTypes = []any{
 	(*SnapshotImportResponse)(nil),    // 28: agent.SnapshotImportResponse
 	(*SnapshotReconcileReport)(nil),   // 29: agent.SnapshotReconcileReport
 	(*SnapshotReconcileResponse)(nil), // 30: agent.SnapshotReconcileResponse
-	(*timestamppb.Timestamp)(nil),     // 31: google.protobuf.Timestamp
+	(*ForgetPreviewGroup)(nil),        // 31: agent.ForgetPreviewGroup
+	(*ForgetPreviewReport)(nil),       // 32: agent.ForgetPreviewReport
+	(*ForgetPreviewResponse)(nil),     // 33: agent.ForgetPreviewResponse
+	(*timestamppb.Timestamp)(nil),     // 34: google.protobuf.Timestamp
 }
 var file_agent_proto_depIdxs = []int32{
 	4,  // 0: agent.RegisterRequest.capabilities:type_name -> agent.AgentCapabilities
 	7,  // 1: agent.HeartbeatRequest.metrics:type_name -> agent.SystemMetrics
 	0,  // 2: agent.JobAssignment.type:type_name -> agent.JobType
 	1,  // 3: agent.JobStatusReport.status:type_name -> agent.JobStatus
-	31, // 4: agent.JobStatusReport.timestamp:type_name -> google.protobuf.Timestamp
-	31, // 5: agent.DestinationStatusReport.started_at:type_name -> google.protobuf.Timestamp
+	34, // 4: agent.JobStatusReport.timestamp:type_name -> google.protobuf.Timestamp
+	34, // 5: agent.DestinationStatusReport.started_at:type_name -> google.protobuf.Timestamp
 	14, // 6: agent.DestinationStatusReport.summary:type_name -> agent.SnapshotSummary
-	31, // 7: agent.SnapshotSummary.backup_start:type_name -> google.protobuf.Timestamp
-	31, // 8: agent.SnapshotSummary.backup_end:type_name -> google.protobuf.Timestamp
+	34, // 7: agent.SnapshotSummary.backup_start:type_name -> google.protobuf.Timestamp
+	34, // 8: agent.SnapshotSummary.backup_end:type_name -> google.protobuf.Timestamp
 	2,  // 9: agent.LogEntry.level:type_name -> agent.LogLevel
-	31, // 10: agent.LogEntry.timestamp:type_name -> google.protobuf.Timestamp
+	34, // 10: agent.LogEntry.timestamp:type_name -> google.protobuf.Timestamp
 	18, // 11: agent.VolumeListReport.volumes:type_name -> agent.VolumeInfo
 	21, // 12: agent.SnapshotBrowseReport.entries:type_name -> agent.SnapshotFileEntry
 	14, // 13: agent.ImportedSnapshotInfo.summary:type_name -> agent.SnapshotSummary
 	26, // 14: agent.SnapshotImportReport.snapshots:type_name -> agent.ImportedSnapshotInfo
-	31, // 15: agent.SnapshotReconcileReport.listed_at:type_name -> google.protobuf.Timestamp
-	3,  // 16: agent.AgentService.Register:input_type -> agent.RegisterRequest
-	6,  // 17: agent.AgentService.Heartbeat:input_type -> agent.HeartbeatRequest
-	9,  // 18: agent.AgentService.StreamJobs:input_type -> agent.StreamJobsRequest
-	11, // 19: agent.AgentService.ReportJobStatus:input_type -> agent.JobStatusReport
-	13, // 20: agent.AgentService.ReportDestinationStatus:input_type -> agent.DestinationStatusReport
-	16, // 21: agent.AgentService.StreamLogs:input_type -> agent.LogEntry
-	19, // 22: agent.AgentService.ReportVolumeList:input_type -> agent.VolumeListReport
-	22, // 23: agent.AgentService.ReportSnapshotBrowse:input_type -> agent.SnapshotBrowseReport
-	27, // 24: agent.AgentService.ReportSnapshotImport:input_type -> agent.SnapshotImportReport
-	24, // 25: agent.AgentService.UploadSnapshotDownload:input_type -> agent.SnapshotDownloadChunk
-	29, // 26: agent.AgentService.ReportSnapshotReconcile:input_type -> agent.SnapshotReconcileReport
-	5,  // 27: agent.AgentService.Register:output_type -> agent.RegisterResponse
-	8,  // 28: agent.AgentService.Heartbeat:output_type -> agent.HeartbeatResponse
-	10, // 29: agent.AgentService.StreamJobs:output_type -> agent.JobAssignment
-	12, // 30: agent.AgentService.ReportJobStatus:output_type -> agent.JobStatusResponse
-	15, // 31: agent.AgentService.ReportDestinationStatus:output_type -> agent.DestinationStatusResponse
-	17, // 32: agent.AgentService.StreamLogs:output_type -> agent.LogStreamResponse
-	20, // 33: agent.AgentService.ReportVolumeList:output_type -> agent.VolumeListResponse
-	23, // 34: agent.AgentService.ReportSnapshotBrowse:output_type -> agent.SnapshotBrowseResponse
-	28, // 35: agent.AgentService.ReportSnapshotImport:output_type -> agent.SnapshotImportResponse
-	25, // 36: agent.AgentService.UploadSnapshotDownload:output_type -> agent.SnapshotDownloadAck
-	30, // 37: agent.AgentService.ReportSnapshotReconcile:output_type -> agent.SnapshotReconcileResponse
-	27, // [27:38] is the sub-list for method output_type
-	16, // [16:27] is the sub-list for method input_type
-	16, // [16:16] is the sub-list for extension type_name
-	16, // [16:16] is the sub-list for extension extendee
-	0,  // [0:16] is the sub-list for field type_name
+	34, // 15: agent.SnapshotReconcileReport.listed_at:type_name -> google.protobuf.Timestamp
+	26, // 16: agent.ForgetPreviewGroup.remove:type_name -> agent.ImportedSnapshotInfo
+	31, // 17: agent.ForgetPreviewReport.groups:type_name -> agent.ForgetPreviewGroup
+	3,  // 18: agent.AgentService.Register:input_type -> agent.RegisterRequest
+	6,  // 19: agent.AgentService.Heartbeat:input_type -> agent.HeartbeatRequest
+	9,  // 20: agent.AgentService.StreamJobs:input_type -> agent.StreamJobsRequest
+	11, // 21: agent.AgentService.ReportJobStatus:input_type -> agent.JobStatusReport
+	13, // 22: agent.AgentService.ReportDestinationStatus:input_type -> agent.DestinationStatusReport
+	16, // 23: agent.AgentService.StreamLogs:input_type -> agent.LogEntry
+	19, // 24: agent.AgentService.ReportVolumeList:input_type -> agent.VolumeListReport
+	22, // 25: agent.AgentService.ReportSnapshotBrowse:input_type -> agent.SnapshotBrowseReport
+	27, // 26: agent.AgentService.ReportSnapshotImport:input_type -> agent.SnapshotImportReport
+	24, // 27: agent.AgentService.UploadSnapshotDownload:input_type -> agent.SnapshotDownloadChunk
+	29, // 28: agent.AgentService.ReportSnapshotReconcile:input_type -> agent.SnapshotReconcileReport
+	32, // 29: agent.AgentService.ReportForgetPreview:input_type -> agent.ForgetPreviewReport
+	5,  // 30: agent.AgentService.Register:output_type -> agent.RegisterResponse
+	8,  // 31: agent.AgentService.Heartbeat:output_type -> agent.HeartbeatResponse
+	10, // 32: agent.AgentService.StreamJobs:output_type -> agent.JobAssignment
+	12, // 33: agent.AgentService.ReportJobStatus:output_type -> agent.JobStatusResponse
+	15, // 34: agent.AgentService.ReportDestinationStatus:output_type -> agent.DestinationStatusResponse
+	17, // 35: agent.AgentService.StreamLogs:output_type -> agent.LogStreamResponse
+	20, // 36: agent.AgentService.ReportVolumeList:output_type -> agent.VolumeListResponse
+	23, // 37: agent.AgentService.ReportSnapshotBrowse:output_type -> agent.SnapshotBrowseResponse
+	28, // 38: agent.AgentService.ReportSnapshotImport:output_type -> agent.SnapshotImportResponse
+	25, // 39: agent.AgentService.UploadSnapshotDownload:output_type -> agent.SnapshotDownloadAck
+	30, // 40: agent.AgentService.ReportSnapshotReconcile:output_type -> agent.SnapshotReconcileResponse
+	33, // 41: agent.AgentService.ReportForgetPreview:output_type -> agent.ForgetPreviewResponse
+	30, // [30:42] is the sub-list for method output_type
+	18, // [18:30] is the sub-list for method input_type
+	18, // [18:18] is the sub-list for extension type_name
+	18, // [18:18] is the sub-list for extension extendee
+	0,  // [0:18] is the sub-list for field type_name
 }
 
 func init() { file_agent_proto_init() }
@@ -2537,7 +2816,7 @@ func file_agent_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_agent_proto_rawDesc), len(file_agent_proto_rawDesc)),
 			NumEnums:      3,
-			NumMessages:   28,
+			NumMessages:   31,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

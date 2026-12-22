@@ -189,6 +189,81 @@ const zhCN: MessageSchema = {
       },
     },
   },
+  retentionScope: {
+    title: '保留范围',
+    badge: {
+      policies: '策略快照',
+      repository: '整个仓库',
+    },
+    current: {
+      policies:
+        '保留清理只会删除附加到此目标的策略所产生的快照。随仓库导入的快照，以及已不再附加的策略的快照，永远不会被删除。',
+      repository:
+        '保留清理还会按相同的保留规则删除仓库中的其他快照，按 {groupBy} 分组。',
+      hosts: '仅限主机：{hosts}。',
+      tags: '仅限标签：{tags}。',
+    },
+    help:
+      '将导入的快照和其他快照纳入保留：在策略快照之后，每次清理都会使用此目标的保留规则对整个仓库再运行一次 forget。请先运行预览，查看将会删除哪些快照。',
+    groupByLabel: '快照分组方式',
+    groupBy: {
+      hostPathsTags: {
+        label: '主机、路径和标签',
+        description: '标签不同的快照分别过期。绝不会删除策略清理所保留的策略快照。',
+      },
+      hostPaths: {
+        label: '主机和路径',
+        description:
+          '导入的历史会并入在同一主机上备份相同路径的策略的时间线，并随着新快照的到来而过期。主机和路径相同的两个策略也会被合并。',
+      },
+    },
+    hosts: '主机',
+    tags: '标签',
+    noFilter: '两者都留空则涵盖仓库中的所有快照。',
+    runPreview: '预览',
+    enableEllipsis: '启用…',
+    saveEllipsis: '保存…',
+    backToPolicies: '恢复为仅策略快照',
+    previewHint: '请先预览这些设置。',
+    summary: '将删除 {remove} 个快照并保留 {keep} 个，共 {groups} 组。',
+    summaryPolicy: '待删除的快照中有 {n} 个由 Arkeep 策略创建。',
+    colHost: '主机',
+    colPaths: '路径',
+    colTags: '标签',
+    colKeep: '保留',
+    colRemove: '删除',
+    toRemove: '待删除的快照（从最旧开始）',
+    policySnapshot: '策略',
+    more: '另有 {n} 个',
+    previewFailed: '预览失败',
+    saveFailed: '更改保留范围失败',
+    blocked: {
+      noAgent: '请先为此目标指定维护代理。',
+      agentUnsupported: '维护代理 {name} 不支持整个仓库范围的保留。请先更新它。',
+    },
+    confirm: {
+      title: '允许保留清理删除整个仓库中的快照？',
+      body:
+        '从下一次清理开始，预览中的 {remove} 个快照将被永久删除，之后的快照也将按相同规则过期。导入的快照一旦被删除，就无法再次导入。',
+      apply: '启用',
+    },
+    confirmNameBefore: '输入 ',
+    confirmNameAfter: ' 以确认',
+    confirmNameMismatch: '请准确输入目标名称',
+    validation: {
+      tooMany: '最多 {limit} 个{what}筛选条件',
+      invalid: '{what}“{value}”无效：{rule}',
+      duplicate: '{what}“{value}”重复',
+      what: {
+        host: '主机',
+        tag: '标签',
+      },
+      rule: {
+        host: "字母、数字、'.'、'_' 和 '-'，且以字母或数字开头",
+        tag: "字母、数字以及 '.'、'_'、':'、{'@'}、'+'、'='、'-'，且以字母或数字开头",
+      },
+    },
+  },
   cron: {
     every: '每 {duration}',
     zoneSuffix: '（{zone}）',

@@ -457,9 +457,10 @@ func TestSQLiteMigration_DestinationLocks(t *testing.T) {
 	}
 
 	// The restic and rclone version columns of agents only exist from 000046
-	// on, repair_available, and jobs.params and requested_by, from 000047 on.
+	// on, repair_available, and jobs.params and requested_by, from 000047 on,
+	// repository_retention_available from 000051 on.
 	agent := &Agent{Name: "agent", Status: "online"}
-	if err := gdb.Omit("restic_version", "rclone_version", "repair_available").Create(agent).Error; err != nil {
+	if err := gdb.Omit("restic_version", "rclone_version", "repair_available", "repository_retention_available").Create(agent).Error; err != nil {
 		t.Fatalf("create agent: %v", err)
 	}
 	holders := map[string]struct{ jobType, status, wantMode string }{
@@ -471,7 +472,7 @@ func TestSQLiteMigration_DestinationLocks(t *testing.T) {
 	jobs := map[string]*Job{}
 	for name, h := range holders {
 		d := &Destination{Name: name, Type: "local", Config: `{"path":"/r"}`, Enabled: true}
-		if err := gdb.Create(d).Error; err != nil {
+		if err := gdb.Omit(retentionScopeColumns...).Create(d).Error; err != nil {
 			t.Fatalf("create destination: %v", err)
 		}
 		j := &Job{AgentID: agent.ID, Type: h.jobType, Status: h.status}
@@ -680,9 +681,10 @@ func TestSQLiteMigration_DestinationRepoInitialized(t *testing.T) {
 	}
 
 	// The restic and rclone version columns of agents only exist from 000046
-	// on, repair_available, and jobs.params and requested_by, from 000047 on.
+	// on, repair_available, and jobs.params and requested_by, from 000047 on,
+	// repository_retention_available from 000051 on.
 	agent := &Agent{Name: "agent", Status: "online"}
-	if err := gdb.Omit("restic_version", "rclone_version", "repair_available").Create(agent).Error; err != nil {
+	if err := gdb.Omit("restic_version", "rclone_version", "repair_available", "repository_retention_available").Create(agent).Error; err != nil {
 		t.Fatalf("create agent: %v", err)
 	}
 	job := &Job{AgentID: agent.ID, Type: "backup", Status: "succeeded"}
@@ -692,7 +694,7 @@ func TestSQLiteMigration_DestinationRepoInitialized(t *testing.T) {
 	dests := map[string]*Destination{}
 	for _, name := range []string{"backed-up", "command", "sized", "snapshot", "failed", "new"} {
 		d := &Destination{Name: name, Type: "local", Config: `{"path":"/r"}`, Enabled: true}
-		if err := gdb.Create(d).Error; err != nil {
+		if err := gdb.Omit(retentionScopeColumns...).Create(d).Error; err != nil {
 			t.Fatalf("create destination: %v", err)
 		}
 		dests[name] = d
@@ -860,7 +862,7 @@ func TestSQLiteMigration_SnapshotSummary(t *testing.T) {
 	}
 
 	dest := &Destination{Name: "dest", Type: "local", Config: `{"path":"/r"}`, Enabled: true}
-	if err := gdb.Create(dest).Error; err != nil {
+	if err := gdb.Omit(retentionScopeColumns...).Create(dest).Error; err != nil {
 		t.Fatalf("create destination: %v", err)
 	}
 	snap := &Snapshot{DestinationID: dest.ID, SnapshotID: "abc", SizeBytes: 10, SnapshotAt: time.Now().UTC()}
@@ -877,6 +879,79 @@ func TestSQLiteMigration_SnapshotSummary(t *testing.T) {
 	}
 	if got.SnapshotSummary != (SnapshotSummary{}) || got.SizeBytes != 10 {
 		t.Errorf("existing snapshot after Up: summary %+v, size %d; want an unknown summary and the size kept", got.SnapshotSummary, got.SizeBytes)
+	}
+}
+
+// retentionScopeColumns are the destination columns 000051 adds: a test
+// that creates a destination at an older schema omits them.
+var retentionScopeColumns = []string{"retention_scope", "retention_group_by", "retention_hosts", "retention_tags"}
+
+// TestSQLiteMigration_DestinationRetentionScope checks that 000051 gives
+// existing destinations the "policies" retention scope, so their sweeps forget
+// exactly what they did, and existing agents no repository retention
+// capability until they register again; and that its down migration removes
+// the columns again.
+func TestSQLiteMigration_DestinationRetentionScope(t *testing.T) {
+	if err := InitEncryption(bytes.Repeat([]byte("k"), 32)); err != nil {
+		t.Fatalf("InitEncryption: %v", err)
+	}
+	gdb, err := New(Config{
+		Driver:   "sqlite",
+		DSN:      "file:" + t.TempDir() + "/scope.db",
+		Logger:   zap.NewNop(),
+		LogLevel: gormlogger.Silent,
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	sqlDB, err := gdb.DB()
+	if err != nil {
+		t.Fatalf("sql.DB: %v", err)
+	}
+	m := newSQLiteMigrator(t, sqlDB)
+	if err := m.Migrate(48); err != nil {
+		t.Fatalf("down 000051: %v", err)
+	}
+	for _, c := range retentionScopeColumns {
+		if gdb.Migrator().HasColumn(&Destination{}, c) {
+			t.Errorf("down migration kept destinations.%s", c)
+		}
+	}
+	if gdb.Migrator().HasColumn(&Agent{}, "repository_retention_available") {
+		t.Error("down migration kept agents.repository_retention_available")
+	}
+
+	agent := &Agent{Name: "agent"}
+	if err := gdb.Omit("repository_retention_available").Create(agent).Error; err != nil {
+		t.Fatalf("create agent: %v", err)
+	}
+	dest := &Destination{Name: "dest", Type: "local", Config: `{"path":"/r"}`, Enabled: true,
+		RetentionEnabled: true, RetentionDaily: 7, RetentionSchedule: "0 2 * * *", RetentionAgentID: &agent.ID}
+	if err := gdb.Omit(retentionScopeColumns...).Create(dest).Error; err != nil {
+		t.Fatalf("create destination: %v", err)
+	}
+
+	if err := m.Up(); err != nil {
+		t.Fatalf("Up: %v", err)
+	}
+	var got Destination
+	if err := gdb.First(&got, "id = ?", dest.ID).Error; err != nil {
+		t.Fatalf("load destination: %v", err)
+	}
+	if got.RetentionScope != "policies" || got.RetentionGroupBy != "host,paths,tags" ||
+		got.RetentionHosts != "[]" || got.RetentionTags != "[]" {
+		t.Errorf("existing destination after Up: scope %q, group by %q, hosts %q, tags %q; want policies, host,paths,tags, [], []",
+			got.RetentionScope, got.RetentionGroupBy, got.RetentionHosts, got.RetentionTags)
+	}
+	if got.RetentionDaily != 7 || !got.RetentionEnabled {
+		t.Errorf("existing retention settings changed: daily %d, enabled %v", got.RetentionDaily, got.RetentionEnabled)
+	}
+	var gotAgent Agent
+	if err := gdb.First(&gotAgent, "id = ?", agent.ID).Error; err != nil {
+		t.Fatalf("load agent: %v", err)
+	}
+	if gotAgent.RepositoryRetentionAvailable {
+		t.Error("existing agent reports repository retention before registering again")
 	}
 }
 

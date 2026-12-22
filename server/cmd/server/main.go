@@ -350,7 +350,7 @@ func run(ctx context.Context, cfg *config) error {
 	// --- Retention scheduler ---
 	// Runs each destination's retention sweep on its own independent
 	// schedule, fully detached from backup jobs (issue #130).
-	retentionSched, err := retentionscheduler.New(destinationRepo, jobRepo, agentMgr, logger)
+	retentionSched, err := retentionscheduler.New(destinationRepo, jobRepo, agentRepo, agentMgr, logger)
 	if err != nil {
 		return fmt.Errorf("failed to create retention scheduler: %w", err)
 	}

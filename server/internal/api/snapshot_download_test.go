@@ -23,6 +23,8 @@ type fakeAgentStream struct {
 	agentID string
 	entries []*proto.SnapshotFileEntry
 	chunks  []*proto.SnapshotDownloadChunk
+	// preview answers a forget preview request.
+	preview *proto.ForgetPreviewReport
 
 	mu   sync.Mutex
 	sent []*proto.JobAssignment
@@ -42,6 +44,13 @@ func (f *fakeAgentStream) Send(a *proto.JobAssignment) error {
 	switch a.Type {
 	case proto.JobType_JOB_TYPE_LIST_SNAPSHOT_FILES:
 		go f.mgr.DeliverSnapshotBrowse(&proto.SnapshotBrowseReport{AgentId: f.agentID, CorrelationId: a.JobId, Entries: f.entries})
+	case proto.JobType_JOB_TYPE_FORGET_PREVIEW:
+		report := &proto.ForgetPreviewReport{}
+		if f.preview != nil {
+			report = f.preview
+		}
+		report.AgentId, report.CorrelationId = f.agentID, a.JobId
+		go f.mgr.DeliverForgetPreview(report)
 	case proto.JobType_JOB_TYPE_DOWNLOAD_SNAPSHOT_FILE:
 		chunks := f.chunks
 		recv := func() (*proto.SnapshotDownloadChunk, error) {

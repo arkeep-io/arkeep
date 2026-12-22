@@ -38,6 +38,10 @@ var ErrSnapshotBrowseTimeout = errors.New("snapshot browse request timed out")
 // IMPORT_SNAPSHOTS request within the deadline.
 var ErrSnapshotImportTimeout = errors.New("snapshot import request timed out")
 
+// ErrForgetPreviewTimeout is returned when the agent does not respond to a
+// FORGET_PREVIEW request within the deadline.
+var ErrForgetPreviewTimeout = errors.New("forget preview request timed out")
+
 // volumeListTimeout is how long RequestVolumeList waits for the agent to reply.
 const volumeListTimeout = 10 * time.Second
 
@@ -53,6 +57,11 @@ const snapshotBrowseTimeout = 5 * time.Minute
 // and a shorter budget makes the request fail while the agent still succeeds —
 // its report then arrives with no waiter left and is discarded.
 const snapshotImportTimeout = 5 * time.Minute
+
+// forgetPreviewTimeout is how long RequestForgetPreview waits for the agent.
+// Matches snapshotImportTimeout: the dry run lists every snapshot of the
+// repository, which takes minutes on a cold remote repository.
+const forgetPreviewTimeout = 5 * time.Minute
 
 // ConnectedAgent represents an agent that has an active gRPC connection
 // and an open StreamJobs stream through which jobs can be dispatched.
@@ -128,6 +137,13 @@ type SnapshotImportResult struct {
 	Err           string // non-empty when the agent reported an error
 }
 
+// ForgetPreviewResult carries the outcome of a JOB_TYPE_FORGET_PREVIEW request.
+type ForgetPreviewResult struct {
+	Groups    []*proto.ForgetPreviewGroup
+	Truncated bool
+	Err       string // non-empty when the agent reported an error
+}
+
 // Manager is the in-memory registry of currently connected agents.
 // It is safe for concurrent use by multiple goroutines (gRPC server +
 // scheduler run in separate goroutines).
@@ -148,6 +164,7 @@ type Manager struct {
 	pendingVolumeLists       map[string]pendingCall[VolumeListResult]     // keyed by correlation ID
 	pendingSnapshotBrowses   map[string]pendingCall[SnapshotBrowseResult] // keyed by correlation ID
 	pendingSnapshotImports   map[string]pendingCall[SnapshotImportResult] // keyed by correlation ID
+	pendingForgetPreviews    map[string]pendingCall[ForgetPreviewResult]  // keyed by correlation ID
 	pendingSnapshotDownloads map[string]pendingDownload                   // keyed by correlation ID
 }
 
@@ -182,6 +199,7 @@ func New(logger *zap.Logger) *Manager {
 		pendingVolumeLists:       make(map[string]pendingCall[VolumeListResult]),
 		pendingSnapshotBrowses:   make(map[string]pendingCall[SnapshotBrowseResult]),
 		pendingSnapshotImports:   make(map[string]pendingCall[SnapshotImportResult]),
+		pendingForgetPreviews:    make(map[string]pendingCall[ForgetPreviewResult]),
 		pendingSnapshotDownloads: make(map[string]pendingDownload),
 		logger:                   logger.Named("agentmanager"),
 	}
@@ -613,6 +631,80 @@ func (m *Manager) DeliverSnapshotImport(report *proto.SnapshotImportReport) {
 	}
 	if !deliver(m, m.pendingSnapshotImports, report.CorrelationId, report.AgentId, result) {
 		m.logger.Warn("DeliverSnapshotImport: no waiter for correlation_id from this agent, discarding",
+			zap.String("correlation_id", report.CorrelationId),
+			zap.String("agent_id", report.AgentId),
+		)
+	}
+}
+
+// RequestForgetPreview sends a JOB_TYPE_FORGET_PREVIEW assignment to the agent
+// and blocks until the agent responds via ReportForgetPreview or the request
+// times out.
+//
+// payloadJSON is the JSON-encoded preview payload (destination, repo_password,
+// retention, repository). correlationID must be a unique UUID per call.
+//
+// Returns ErrAgentNotConnected if the agent is offline, or
+// ErrForgetPreviewTimeout if the agent does not respond within
+// forgetPreviewTimeout.
+func (m *Manager) RequestForgetPreview(ctx context.Context, agentID, correlationID string, payloadJSON []byte) (ForgetPreviewResult, error) {
+	m.mu.RLock()
+	agent, exists := m.agents[agentID]
+	m.mu.RUnlock()
+
+	if !exists {
+		return ForgetPreviewResult{}, ErrAgentNotConnected
+	}
+
+	ch := make(chan ForgetPreviewResult, 1)
+	m.pendingMu.Lock()
+	m.pendingForgetPreviews[correlationID] = pendingCall[ForgetPreviewResult]{agentID: agentID, ch: ch}
+	m.pendingMu.Unlock()
+
+	defer func() {
+		m.pendingMu.Lock()
+		delete(m.pendingForgetPreviews, correlationID)
+		m.pendingMu.Unlock()
+	}()
+
+	assignment := &proto.JobAssignment{
+		JobId:   correlationID,
+		Type:    proto.JobType_JOB_TYPE_FORGET_PREVIEW,
+		Payload: payloadJSON,
+	}
+	if err := agent.send(assignment); err != nil {
+		return ForgetPreviewResult{}, fmt.Errorf("failed to send forget preview request to agent %s: %w", agentID, err)
+	}
+
+	m.logger.Debug("forget preview request sent",
+		zap.String("agent_id", agentID),
+		zap.String("correlation_id", correlationID),
+	)
+
+	timeout := time.NewTimer(forgetPreviewTimeout)
+	defer timeout.Stop()
+
+	select {
+	case result := <-ch:
+		return result, nil
+	case <-timeout.C:
+		return ForgetPreviewResult{}, ErrForgetPreviewTimeout
+	case <-ctx.Done():
+		return ForgetPreviewResult{}, ctx.Err()
+	}
+}
+
+// DeliverForgetPreview is called by the gRPC server when it receives a
+// ReportForgetPreview RPC from an agent. It matches the report to the waiting
+// RequestForgetPreview call via the correlation_id and delivers the result.
+func (m *Manager) DeliverForgetPreview(report *proto.ForgetPreviewReport) {
+	result := ForgetPreviewResult{
+		Groups:    report.Groups,
+		Truncated: report.Truncated,
+		Err:       report.Error,
+	}
+	if !deliver(m, m.pendingForgetPreviews, report.CorrelationId, report.AgentId, result) {
+		m.logger.Warn("DeliverForgetPreview: no waiter for correlation_id from this agent, discarding",
 			zap.String("correlation_id", report.CorrelationId),
 			zap.String("agent_id", report.AgentId),
 		)

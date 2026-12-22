@@ -30,6 +30,7 @@ const (
 	AgentService_ReportSnapshotImport_FullMethodName    = "/agent.AgentService/ReportSnapshotImport"
 	AgentService_UploadSnapshotDownload_FullMethodName  = "/agent.AgentService/UploadSnapshotDownload"
 	AgentService_ReportSnapshotReconcile_FullMethodName = "/agent.AgentService/ReportSnapshotReconcile"
+	AgentService_ReportForgetPreview_FullMethodName     = "/agent.AgentService/ReportForgetPreview"
 )
 
 // AgentServiceClient is the client API for AgentService service.
@@ -116,6 +117,13 @@ type AgentServiceClient interface {
 	// calls this RPC when the listing succeeded, so the server can never mistake
 	// "could not list" for "the repository is empty".
 	ReportSnapshotReconcile(ctx context.Context, in *SnapshotReconcileReport, opts ...grpc.CallOption) (*SnapshotReconcileResponse, error)
+	// ReportForgetPreview is called by the agent in response to a
+	// JOB_TYPE_FORGET_PREVIEW assignment. The agent runs
+	// `restic forget --dry-run --no-lock --json` over the destination's
+	// repository and returns what the repository-wide retention pass would keep
+	// and remove. The server correlates the response to the waiting REST request
+	// via the correlation_id.
+	ReportForgetPreview(ctx context.Context, in *ForgetPreviewReport, opts ...grpc.CallOption) (*ForgetPreviewResponse, error)
 }
 
 type agentServiceClient struct {
@@ -251,6 +259,16 @@ func (c *agentServiceClient) ReportSnapshotReconcile(ctx context.Context, in *Sn
 	return out, nil
 }
 
+func (c *agentServiceClient) ReportForgetPreview(ctx context.Context, in *ForgetPreviewReport, opts ...grpc.CallOption) (*ForgetPreviewResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ForgetPreviewResponse)
+	err := c.cc.Invoke(ctx, AgentService_ReportForgetPreview_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // AgentServiceServer is the server API for AgentService service.
 // All implementations must embed UnimplementedAgentServiceServer
 // for forward compatibility.
@@ -335,6 +353,13 @@ type AgentServiceServer interface {
 	// calls this RPC when the listing succeeded, so the server can never mistake
 	// "could not list" for "the repository is empty".
 	ReportSnapshotReconcile(context.Context, *SnapshotReconcileReport) (*SnapshotReconcileResponse, error)
+	// ReportForgetPreview is called by the agent in response to a
+	// JOB_TYPE_FORGET_PREVIEW assignment. The agent runs
+	// `restic forget --dry-run --no-lock --json` over the destination's
+	// repository and returns what the repository-wide retention pass would keep
+	// and remove. The server correlates the response to the waiting REST request
+	// via the correlation_id.
+	ReportForgetPreview(context.Context, *ForgetPreviewReport) (*ForgetPreviewResponse, error)
 	mustEmbedUnimplementedAgentServiceServer()
 }
 
@@ -377,6 +402,9 @@ func (UnimplementedAgentServiceServer) UploadSnapshotDownload(grpc.ClientStreami
 }
 func (UnimplementedAgentServiceServer) ReportSnapshotReconcile(context.Context, *SnapshotReconcileReport) (*SnapshotReconcileResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ReportSnapshotReconcile not implemented")
+}
+func (UnimplementedAgentServiceServer) ReportForgetPreview(context.Context, *ForgetPreviewReport) (*ForgetPreviewResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ReportForgetPreview not implemented")
 }
 func (UnimplementedAgentServiceServer) mustEmbedUnimplementedAgentServiceServer() {}
 func (UnimplementedAgentServiceServer) testEmbeddedByValue()                      {}
@@ -568,6 +596,24 @@ func _AgentService_ReportSnapshotReconcile_Handler(srv interface{}, ctx context.
 	return interceptor(ctx, in, info, handler)
 }
 
+func _AgentService_ReportForgetPreview_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ForgetPreviewReport)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AgentServiceServer).ReportForgetPreview(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AgentService_ReportForgetPreview_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AgentServiceServer).ReportForgetPreview(ctx, req.(*ForgetPreviewReport))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // AgentService_ServiceDesc is the grpc.ServiceDesc for AgentService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -606,6 +652,10 @@ var AgentService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ReportSnapshotReconcile",
 			Handler:    _AgentService_ReportSnapshotReconcile_Handler,
+		},
+		{
+			MethodName: "ReportForgetPreview",
+			Handler:    _AgentService_ReportForgetPreview_Handler,
 		},
 	},
 	Streams: []grpc.StreamDesc{

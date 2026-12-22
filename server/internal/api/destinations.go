@@ -21,6 +21,7 @@ import (
 	"github.com/arkeep-io/arkeep/server/internal/repositories"
 	"github.com/arkeep-io/arkeep/server/internal/retentionscheduler"
 	"github.com/arkeep-io/arkeep/server/internal/snapshotsync"
+	"github.com/arkeep-io/arkeep/shared/retention"
 )
 
 // DestinationHandler groups all destination-related HTTP handlers.
@@ -100,6 +101,18 @@ type destinationResponse struct {
 	RetentionAgentName   string `json:"retention_agent_name"`
 	AppendOnly           bool   `json:"append_only"`
 	RetentionNeedsReview bool   `json:"retention_needs_review"`
+	// Retention scope (issue #559): "policies" (the attached policies'
+	// snapshots only) or "repository" (every snapshot of the repository, in
+	// one more pass grouped by RetentionGroupBy and narrowed by
+	// RetentionHosts and RetentionTags). Changed through
+	// PUT /destinations/{id}/retention-scope only.
+	RetentionScope   string   `json:"retention_scope"`
+	RetentionGroupBy string   `json:"retention_group_by"`
+	RetentionHosts   []string `json:"retention_hosts"`
+	RetentionTags    []string `json:"retention_tags"`
+	// RepositoryRetentionAvailable reports that the maintenance agent runs
+	// the repository-wide pass and its preview.
+	RepositoryRetentionAvailable bool `json:"repository_retention_available"`
 
 	// Integrity check — issue #307, run by the retention agent above, which
 	// acts as the destination's maintenance agent. LastCheck* describe the
@@ -145,8 +158,18 @@ type destinationMaintenanceResponse struct {
 // maintenanceAgentInfo is what a destination response shows of its
 // maintenance agent, resolved by the caller.
 type maintenanceAgentInfo struct {
-	Name            string
-	RepairAvailable bool
+	Name                         string
+	RepairAvailable              bool
+	RepositoryRetentionAvailable bool
+}
+
+// newMaintenanceAgentInfo is what a destination response shows of agent.
+func newMaintenanceAgentInfo(agent *db.Agent) maintenanceAgentInfo {
+	return maintenanceAgentInfo{
+		Name:                         agent.Name,
+		RepairAvailable:              agent.RepairAvailable,
+		RepositoryRetentionAvailable: agent.RepositoryRetentionAvailable,
+	}
 }
 
 // destinationLockResponse is one job's hold on a destination.
@@ -168,7 +191,7 @@ func (h *DestinationHandler) singleDestinationResponse(ctx context.Context, d *d
 	var agentInfo maintenanceAgentInfo
 	if d.RetentionAgentID != nil {
 		if agent, err := h.agentRepo.GetByID(ctx, *d.RetentionAgentID); err == nil {
-			agentInfo = maintenanceAgentInfo{Name: agent.Name, RepairAvailable: agent.RepairAvailable}
+			agentInfo = newMaintenanceAgentInfo(agent)
 		}
 	}
 	locks, err := h.repo.ListLocks(ctx, []uuid.UUID{d.ID})
@@ -217,6 +240,8 @@ func destinationToResponse(d *db.Destination, policyCount int64, agent maintenan
 		RepairAvailable:      agent.RepairAvailable,
 		AppendOnly:           d.AppendOnly,
 		RetentionNeedsReview: d.RetentionNeedsReview,
+		RetentionScope:       d.RetentionScope,
+		RetentionGroupBy:     d.RetentionGroupBy,
 		CheckEnabled:         d.CheckEnabled,
 		CheckSchedule:        d.CheckSchedule,
 		CheckMode:            d.CheckMode,
@@ -252,6 +277,15 @@ func destinationToResponse(d *db.Destination, policyCount int64, agent maintenan
 	if d.RetentionAgentID != nil {
 		resp.RetentionAgentID = d.RetentionAgentID.String()
 	}
+	resp.RepositoryRetentionAvailable = agent.RepositoryRetentionAvailable
+	if resp.RetentionScope == "" {
+		resp.RetentionScope = retention.ScopePolicies
+	}
+	// A corrupt filter column reads as no filter here; a sweep refuses to
+	// run with it (destutil.RepositorySweep).
+	hosts, tags, _ := destutil.RetentionFilters(d)
+	resp.RetentionHosts = nonNil(hosts)
+	resp.RetentionTags = nonNil(tags)
 	return resp
 }
 
@@ -307,7 +341,7 @@ func (h *DestinationHandler) List(w http.ResponseWriter, r *http.Request) {
 	}
 	for agentID := range agentByID {
 		if agent, err := h.agentRepo.GetByID(r.Context(), agentID); err == nil {
-			agentByID[agentID] = maintenanceAgentInfo{Name: agent.Name, RepairAvailable: agent.RepairAvailable}
+			agentByID[agentID] = newMaintenanceAgentInfo(agent)
 		}
 	}
 
@@ -718,13 +752,19 @@ func (h *DestinationHandler) Update(w http.ResponseWriter, r *http.Request) {
 				ErrBadRequest(w, "retention_agent_id must be a valid UUID")
 				return
 			}
-			if _, err := h.agentRepo.GetByID(r.Context(), agentID); err != nil {
+			agent, err := h.agentRepo.GetByID(r.Context(), agentID)
+			if err != nil {
 				if errors.Is(err, repositories.ErrNotFound) {
 					ErrBadRequest(w, "retention agent not found")
 					return
 				}
 				h.logger.Error("failed to look up retention agent", zap.String("agent_id", agentID.String()), zap.Error(err))
 				ErrInternal(w)
+				return
+			}
+			// The repository-wide pass would be refused at every sweep.
+			if dest.RetentionScope == retention.ScopeRepository && !agent.RepositoryRetentionAvailable {
+				ErrBadRequest(w, "agent "+agent.Name+" does not support the repository retention scope of this destination: update it, or switch the scope back to policies first")
 				return
 			}
 			dest.RetentionAgentID = &agentID
