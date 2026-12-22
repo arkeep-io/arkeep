@@ -202,6 +202,68 @@ describe('DestinationSheet', () => {
     expect(savedBody()).toBeUndefined()
   })
 
+  describe('maintenance alerts', () => {
+    // setStaleMode picks the mode of the staleness alert with the given id.
+    async function setStaleMode(wrapper: Wrapper, id: string, mode: string) {
+      const field = wrapper.findAllComponents({ name: 'StaleAlertField' }).find((f) => f.props('id') === id)!
+      field.findComponent({ name: 'Select' }).vm.$emit('update:modelValue', mode)
+      await wrapper.vm.$nextTick()
+    }
+
+    it('creates a destination with automatic alerts and no ping URLs', async () => {
+      const wrapper = await openSheet()
+      await wrapper.find('#dest-name').setValue('NAS')
+      await wrapper.find('#local-path').setValue('/mnt/backups')
+      await pickMaintenanceAgent(wrapper)
+      await submitForm(wrapper)
+
+      expect(savedBody()).toMatchObject({
+        retention_stale_after_hours: -1, check_stale_after_hours: -1,
+        retention_healthcheck_url: '', check_healthcheck_url: '',
+      })
+    })
+
+    it('shows the automatic limit in effect and loads the stored settings', async () => {
+      const wrapper = await openSheet({
+        ...s3Destination, retention_enabled: true,
+        retention_stale_after_hours: 30, check_stale_after_hours: -1, check_stale_limit_hours: 336,
+        check_healthcheck_url: 'https://hc-ping.com/abc',
+      } as unknown as Destination)
+
+      expect(wrapper.text()).toContain('Currently 336 hours, from the schedule.')
+      expect((wrapper.find('#retention-stale-hours').element as HTMLInputElement).value).toBe('30')
+      expect((wrapper.find('#check-healthcheck-url').element as HTMLInputElement).value).toBe('https://hc-ping.com/abc')
+    })
+
+    it('validates a custom limit and the ping URL, then sends them', async () => {
+      const wrapper = await openSheet(s3Destination)
+      await setStaleMode(wrapper, 'check-stale', 'custom')
+      await wrapper.find('#check-stale-hours').setValue('0')
+      await wrapper.find('#check-healthcheck-url').setValue('hc-ping.com/abc')
+      await submitForm(wrapper)
+
+      expect(wrapper.text()).toContain('Must be a whole number between 1 and 8760')
+      expect(wrapper.text()).toContain('Must be an http or https URL')
+      expect(savedBody()).toBeUndefined()
+
+      await wrapper.find('#check-stale-hours').setValue('12')
+      await wrapper.find('#check-healthcheck-url').setValue('https://hc-ping.com/abc')
+      await submitForm(wrapper)
+
+      expect(savedBody()).toMatchObject({
+        check_stale_after_hours: 12, check_healthcheck_url: 'https://hc-ping.com/abc', retention_stale_after_hours: 0,
+      })
+    })
+
+    it('sends an alert turned off', async () => {
+      const wrapper = await openSheet({ ...s3Destination, check_stale_after_hours: -1 } as unknown as Destination)
+      await setStaleMode(wrapper, 'check-stale', 'off')
+      await submitForm(wrapper)
+
+      expect(savedBody()).toMatchObject({ check_stale_after_hours: 0 })
+    })
+  })
+
   it('updates a destination keeping the stored credentials when left blank', async () => {
     const wrapper = await openSheet(s3Destination)
     await wrapper.find('#dest-name').setValue('Offsite 2')

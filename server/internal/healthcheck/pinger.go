@@ -1,5 +1,7 @@
-// Package healthcheck reports backup job lifecycle events to a Healthchecks.io
-// (or compatible, self-hosted) check configured on the policy (issue #294).
+// Package healthcheck reports job lifecycle events to a Healthchecks.io (or
+// compatible, self-hosted) check: backups to the check configured on their
+// policy (issue #294), retention sweeps and integrity checks to the ones
+// configured on their destination.
 //
 // Push notifications only fire when a job ends; a backup that never starts
 // (scheduler stuck, server down, policy disabled) stays silent. A Healthchecks
@@ -53,24 +55,46 @@ type policyReader interface {
 	GetByID(ctx context.Context, id uuid.UUID) (*db.Policy, error)
 }
 
-// Pinger sends lifecycle pings for backup jobs whose policy has a
-// HealthcheckURL. A nil *Pinger is valid and does nothing.
-type Pinger struct {
-	client   *http.Client
-	jobs     jobReader
-	policies policyReader
-	logger   *zap.Logger
+// destinationReader is the subset of repositories.DestinationRepository the
+// pinger needs.
+type destinationReader interface {
+	GetByID(ctx context.Context, id uuid.UUID) (*db.Destination, error)
 }
 
-// NewPinger returns a Pinger reading jobs and policies from the given
-// repositories.
-func NewPinger(jobs jobReader, policies policyReader, logger *zap.Logger) *Pinger {
+// Pinger sends lifecycle pings for backup jobs whose policy has a
+// HealthcheckURL, and for retention and check jobs whose destination has a
+// RetentionHealthcheckURL or CheckHealthcheckURL. A nil *Pinger is valid and
+// does nothing.
+type Pinger struct {
+	client       *http.Client
+	jobs         jobReader
+	policies     policyReader
+	destinations destinationReader // nil: retention and check jobs are not pinged
+	logger       *zap.Logger
+}
+
+// NewPinger returns a Pinger reading jobs, policies and destinations from the
+// given repositories.
+func NewPinger(jobs jobReader, policies policyReader, destinations destinationReader, logger *zap.Logger) *Pinger {
 	return &Pinger{
-		client:   &http.Client{Timeout: 10 * time.Second},
-		jobs:     jobs,
-		policies: policies,
-		logger:   logger.Named("healthcheck"),
+		client:       &http.Client{Timeout: 10 * time.Second},
+		jobs:         jobs,
+		policies:     policies,
+		destinations: destinations,
+		logger:       logger.Named("healthcheck"),
 	}
+}
+
+// MaintenanceURL returns the ping URL of the destination for jobs of jobType:
+// "retention" or "check". Any other type has none.
+func MaintenanceURL(d *db.Destination, jobType string) string {
+	switch jobType {
+	case "retention":
+		return d.RetentionHealthcheckURL
+	case "check":
+		return d.CheckHealthcheckURL
+	}
+	return ""
 }
 
 // ValidateURL reports whether raw is usable as a ping URL: an absolute http(s)
@@ -136,10 +160,12 @@ func (p *Pinger) Ping(ctx context.Context, base, event, rid, body string) error 
 	return nil
 }
 
-// ReportJob pings the policy's check for a job status change: "running" pings
+// ReportJob pings the check of a job for a status change: "running" pings
 // /start, "succeeded" the check itself, "failed" and "cancelled" /fail. msg is
-// the job's error or cancel message. Other statuses, non-backup jobs and
-// policies without a HealthcheckURL are ignored. Errors are logged, never
+// the job's error or cancel message. A backup pings its policy's
+// HealthcheckURL; a retention sweep or integrity check its destination's
+// RetentionHealthcheckURL or CheckHealthcheckURL. Other statuses, other job
+// types and jobs without a URL are ignored. Errors are logged, never
 // returned: a monitoring ping must not affect the job.
 func (p *Pinger) ReportJob(ctx context.Context, jobID uuid.UUID, status, msg string) {
 	if p == nil {
@@ -165,34 +191,100 @@ func (p *Pinger) ReportJob(ctx context.Context, jobID uuid.UUID, status, msg str
 		p.logger.Warn("could not load job", zap.String("job_id", jobID.String()), zap.Error(err))
 		return
 	}
-	// Restores carry the snapshot's policy ID too; only backups are monitored.
-	if job.Type != "backup" || job.PolicyID == nil {
-		return
-	}
-	policy, err := p.policies.GetByID(ctx, *job.PolicyID)
-	if err != nil {
-		p.logger.Warn("could not load policy", zap.String("job_id", jobID.String()), zap.Error(err))
-		return
-	}
-	if policy.HealthcheckURL == "" {
+
+	var base, body string
+	fields := []zap.Field{zap.String("job_id", jobID.String()), zap.String("status", status)}
+	switch job.Type {
+	case "backup":
+		// Restores carry the snapshot's policy ID too; only backups are
+		// monitored.
+		if job.PolicyID == nil {
+			return
+		}
+		policy, err := p.policies.GetByID(ctx, *job.PolicyID)
+		if err != nil {
+			p.logger.Warn("could not load policy", zap.String("job_id", jobID.String()), zap.Error(err))
+			return
+		}
+		if policy.HealthcheckURL == "" {
+			return
+		}
+		base = policy.HealthcheckURL
+		fields = append(fields, zap.String("policy_id", policy.ID.String()))
+		body = p.jobBody(ctx, job, "policy: "+policy.Name, status, msg)
+	case "retention", "check":
+		dest := p.jobDestination(ctx, job)
+		if dest == nil {
+			return
+		}
+		base = MaintenanceURL(dest, job.Type)
+		if base == "" {
+			return
+		}
+		fields = append(fields, zap.String("destination_id", dest.ID.String()))
+		body = p.jobBody(ctx, job, "destination: "+dest.Name, status, msg)
+	default:
 		return
 	}
 
-	body := p.jobBody(ctx, job, policy, status, msg)
-	if err := p.Ping(ctx, policy.HealthcheckURL, event, jobID.String(), body); err != nil {
+	if err := p.Ping(ctx, base, event, jobID.String(), body); err != nil {
+		p.logger.Warn("healthcheck ping failed", append(fields, zap.Error(err))...)
+	}
+}
+
+// jobDestination returns the destination a retention or check job runs
+// against, or nil (logged when unexpected) when it cannot be loaded.
+func (p *Pinger) jobDestination(ctx context.Context, job *db.Job) *db.Destination {
+	if p.destinations == nil {
+		return nil
+	}
+	dests, err := p.jobs.ListDestinationsByJob(ctx, job.ID)
+	if err != nil {
+		p.logger.Warn("could not load job destinations", zap.String("job_id", job.ID.String()), zap.Error(err))
+		return nil
+	}
+	// Retention and check jobs run against exactly one destination.
+	if len(dests) != 1 {
+		return nil
+	}
+	dest, err := p.destinations.GetByID(ctx, dests[0].DestinationID)
+	if err != nil {
+		p.logger.Warn("could not load destination", zap.String("job_id", job.ID.String()), zap.Error(err))
+		return nil
+	}
+	return dest
+}
+
+// ReportSkipped pings /fail on the destination's check for jobType
+// ("retention" or "check") when a scheduled run was skipped without creating
+// a job, e.g. because the maintenance agent is offline: without it, the check
+// would only notice once its grace time is over. reason is sent as the log.
+// Errors are logged, never returned.
+func (p *Pinger) ReportSkipped(ctx context.Context, dest *db.Destination, jobType, reason string) {
+	if p == nil {
+		return
+	}
+	base := MaintenanceURL(dest, jobType)
+	if base == "" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, reportTimeout)
+	defer cancel()
+	body := fmt.Sprintf("Arkeep %s skipped\ndestination: %s\nreason: %s\n", jobType, dest.Name, reason)
+	if err := p.Ping(ctx, base, EventFail, "", body); err != nil {
 		p.logger.Warn("healthcheck ping failed",
-			zap.String("job_id", jobID.String()),
-			zap.String("policy_id", policy.ID.String()),
-			zap.String("status", status),
+			zap.String("destination_id", dest.ID.String()),
+			zap.String("job_type", jobType),
 			zap.Error(err),
 		)
 	}
 }
 
-// jobBody renders the plain-text log attached to a ping.
-func (p *Pinger) jobBody(ctx context.Context, job *db.Job, policy *db.Policy, status, msg string) string {
+// jobBody renders the plain-text log attached to a ping. subject is the line
+// naming what the job belongs to ("policy: name" or "destination: name").
+func (p *Pinger) jobBody(ctx context.Context, job *db.Job, subject, status, msg string) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "Arkeep backup %s\npolicy: %s\njob: %s\n", status, policy.Name, job.ID)
+	fmt.Fprintf(&b, "Arkeep %s %s\n%s\njob: %s\n", job.Type, status, subject, job.ID)
 	if job.StartedAt != nil && job.EndedAt != nil {
 		fmt.Fprintf(&b, "duration: %s\n", job.EndedAt.Sub(*job.StartedAt).Round(time.Second))
 	}

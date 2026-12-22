@@ -95,8 +95,38 @@ describe('PolicySheet', () => {
       schedule: '0 2 * * *',
       repo_password: 'long-enough',
       destinations: [{ destination_id: 'd1', priority: 1 }],
+      stale_after_hours: -1,
     })
     expect(JSON.parse(body!.sources as string)).toEqual([{ type: 'directory', path: '/var/lib/data', label: '' }])
+  })
+
+  describe('overdue alert', () => {
+    // setStaleMode picks the mode of the policy's staleness alert.
+    async function setStaleMode(wrapper: Awaited<ReturnType<typeof openCreate>>, mode: string) {
+      wrapper.findComponent({ name: 'StaleAlertField' }).findComponent({ name: 'Select' }).vm.$emit('update:modelValue', mode)
+      await wrapper.vm.$nextTick()
+    }
+
+    it('rejects a custom limit out of range', async () => {
+      const wrapper = await openCreate()
+      await setStaleMode(wrapper, 'custom')
+      await wrapper.find('#policy-stale-hours').setValue('9000')
+      await submitForm(wrapper)
+
+      expect(wrapper.text()).toContain('Must be a whole number between 1 and 8760')
+      expect(createBody()).toBeUndefined()
+    })
+
+    it('ignores the hours of an alert that is off', async () => {
+      const wrapper = await openCreate()
+      await setStaleMode(wrapper, 'custom')
+      await wrapper.find('#policy-stale-hours').setValue('')
+      await setStaleMode(wrapper, 'off')
+      await submitForm(wrapper)
+
+      expect(wrapper.text()).not.toContain('Must be a whole number between 1 and 8760')
+      expect(wrapper.text()).not.toContain('A value is required')
+    })
   })
 
   it('rejects a repository password shorter than the server minimum', async () => {

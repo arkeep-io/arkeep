@@ -18,9 +18,11 @@ import (
 	"github.com/arkeep-io/arkeep/server/internal/checkscheduler"
 	"github.com/arkeep-io/arkeep/server/internal/db"
 	"github.com/arkeep-io/arkeep/server/internal/destutil"
+	"github.com/arkeep-io/arkeep/server/internal/healthcheck"
 	"github.com/arkeep-io/arkeep/server/internal/repositories"
 	"github.com/arkeep-io/arkeep/server/internal/retentionscheduler"
 	"github.com/arkeep-io/arkeep/server/internal/snapshotsync"
+	"github.com/arkeep-io/arkeep/server/internal/staleness"
 )
 
 // DestinationHandler groups all destination-related HTTP handlers.
@@ -112,6 +114,20 @@ type destinationResponse struct {
 	LastCheckAt        string `json:"last_check_at"`
 	LastCheckStatus    string `json:"last_check_status"`
 	LastCheckJobID     string `json:"last_check_job_id"`
+
+	// Staleness alerts for retention and the integrity check: the setting
+	// (-1 automatic, 0 off, else hours), the limit in effect in hours (0 when
+	// not watched) and when the current breach was reported ("" if none).
+	RetentionStaleAfterHours int    `json:"retention_stale_after_hours"`
+	RetentionStaleLimitHours int    `json:"retention_stale_limit_hours"`
+	RetentionStaleSince      string `json:"retention_stale_since"`
+	CheckStaleAfterHours     int    `json:"check_stale_after_hours"`
+	CheckStaleLimitHours     int    `json:"check_stale_limit_hours"`
+	CheckStaleSince          string `json:"check_stale_since"`
+	// Healthchecks.io ping URLs of the retention sweeps and integrity checks
+	// (admin only, see forReader).
+	RetentionHealthcheckURL string `json:"retention_healthcheck_url"`
+	CheckHealthcheckURL     string `json:"check_healthcheck_url"`
 	// PolicyCount is how many live policies write to this destination —
 	// backs the "already used by N other policies" notice in the policy
 	// editor's destination picker.
@@ -231,6 +247,15 @@ func destinationToResponse(d *db.Destination, policyCount int64, agent maintenan
 	if d.LastCheckJobID != nil {
 		resp.LastCheckJobID = d.LastCheckJobID.String()
 	}
+	resp.RetentionStaleAfterHours = d.RetentionStaleAfterHours
+	resp.CheckStaleAfterHours = d.CheckStaleAfterHours
+	retentionLimit, checkLimit := destinationStaleLimits(d, time.Now())
+	resp.RetentionStaleLimitHours = hours(retentionLimit)
+	resp.CheckStaleLimitHours = hours(checkLimit)
+	resp.RetentionStaleSince = formatTimeOrEmpty(d.RetentionStaleSince)
+	resp.CheckStaleSince = formatTimeOrEmpty(d.CheckStaleSince)
+	resp.RetentionHealthcheckURL = d.RetentionHealthcheckURL
+	resp.CheckHealthcheckURL = d.CheckHealthcheckURL
 	for _, l := range locks {
 		resp.Locks = append(resp.Locks, destinationLockResponse{
 			JobID: l.JobID.String(),
@@ -253,6 +278,31 @@ func destinationToResponse(d *db.Destination, policyCount int64, agent maintenan
 		resp.RetentionAgentID = d.RetentionAgentID.String()
 	}
 	return resp
+}
+
+// forReader removes from a destination response what only admins may read:
+// the Healthchecks.io ping URLs, which are themselves the credential that
+// reports a run's outcome (as for policies, see policyResponse.forReader).
+func (resp destinationResponse) forReader(r *http.Request) destinationResponse {
+	if isAdmin(r) {
+		return resp
+	}
+	resp.RetentionHealthcheckURL = ""
+	resp.CheckHealthcheckURL = ""
+	return resp
+}
+
+// destinationStaleLimits returns the staleness limits of the destination's
+// retention sweeps and integrity checks in effect at now, 0 for one that is
+// not watched: the conditions of the staleness sweep.
+func destinationStaleLimits(d *db.Destination, now time.Time) (retention, check time.Duration) {
+	if d.Enabled && d.RetentionEnabled && !d.AppendOnly && d.RetentionSchedule != "" {
+		retention = staleness.Limit(d.RetentionStaleAfterHours, d.RetentionSchedule, time.Local, now)
+	}
+	if d.Enabled && d.CheckEnabled && d.CheckSchedule != "" {
+		check = staleness.Limit(d.CheckStaleAfterHours, d.CheckSchedule, time.Local, now)
+	}
+	return retention, check
 }
 
 // listDestinationsResponse wraps a paginated list of destinations.
@@ -331,7 +381,7 @@ func (h *DestinationHandler) List(w http.ResponseWriter, r *http.Request) {
 		if destinations[i].RetentionAgentID != nil {
 			agentInfo = agentByID[*destinations[i].RetentionAgentID]
 		}
-		items[i] = destinationToResponse(&destinations[i], policyCounts[destinations[i].ID], agentInfo, locksByDest[destinations[i].ID])
+		items[i] = destinationToResponse(&destinations[i], policyCounts[destinations[i].ID], agentInfo, locksByDest[destinations[i].ID]).forReader(r)
 		if items[i].Maintenance != nil {
 			items[i].Maintenance.By = requesterFor(r, items[i].Maintenance.By)
 		}
@@ -372,6 +422,13 @@ type createDestinationRequest struct {
 	CheckSchedule      string `json:"check_schedule"`
 	CheckMode          string `json:"check_mode"`
 	CheckSubsetPercent int    `json:"check_subset_percent"`
+
+	// Staleness alerts, optional: omitted means automatic (db.StaleAuto),
+	// derived from the schedule. Healthchecks.io ping URLs, optional.
+	RetentionStaleAfterHours *int   `json:"retention_stale_after_hours"`
+	CheckStaleAfterHours     *int   `json:"check_stale_after_hours"`
+	RetentionHealthcheckURL  string `json:"retention_healthcheck_url"`
+	CheckHealthcheckURL      string `json:"check_healthcheck_url"`
 }
 
 type createDestinationResponse struct {
@@ -436,6 +493,17 @@ func (h *DestinationHandler) Create(w http.ResponseWriter, r *http.Request) {
 		ErrBadRequest(w, err.Error())
 		return
 	}
+	retentionStale, checkStale := db.StaleAuto, db.StaleAuto
+	if req.RetentionStaleAfterHours != nil {
+		retentionStale = *req.RetentionStaleAfterHours
+	}
+	if req.CheckStaleAfterHours != nil {
+		checkStale = *req.CheckStaleAfterHours
+	}
+	if err := validateMaintenanceAlerts(retentionStale, checkStale, req.RetentionHealthcheckURL, req.CheckHealthcheckURL); err != nil {
+		ErrBadRequest(w, err.Error())
+		return
+	}
 	var retentionAgentID *uuid.UUID
 	if req.RetentionAgentID != "" {
 		agentID, err := uuid.Parse(req.RetentionAgentID)
@@ -475,6 +543,11 @@ func (h *DestinationHandler) Create(w http.ResponseWriter, r *http.Request) {
 		CheckSchedule:      req.CheckSchedule,
 		CheckMode:          req.CheckMode,
 		CheckSubsetPercent: req.CheckSubsetPercent,
+
+		RetentionStaleAfterHours: retentionStale,
+		CheckStaleAfterHours:     checkStale,
+		RetentionHealthcheckURL:  req.RetentionHealthcheckURL,
+		CheckHealthcheckURL:      req.CheckHealthcheckURL,
 	}
 
 	ctx := r.Context()
@@ -576,7 +649,7 @@ func (h *DestinationHandler) GetByID(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	resp := h.singleDestinationResponse(r.Context(), dest)
+	resp := h.singleDestinationResponse(r.Context(), dest).forReader(r)
 	if resp.Maintenance != nil {
 		resp.Maintenance.By = requesterFor(r, resp.Maintenance.By)
 	}
@@ -610,6 +683,13 @@ type updateDestinationRequest struct {
 	CheckSchedule      *string `json:"check_schedule"`
 	CheckMode          *string `json:"check_mode"`
 	CheckSubsetPercent *int    `json:"check_subset_percent"`
+
+	// Staleness alerts and Healthchecks.io ping URLs. All optional; only
+	// non-nil values are applied.
+	RetentionStaleAfterHours *int    `json:"retention_stale_after_hours"`
+	CheckStaleAfterHours     *int    `json:"check_stale_after_hours"`
+	RetentionHealthcheckURL  *string `json:"retention_healthcheck_url"`
+	CheckHealthcheckURL      *string `json:"check_healthcheck_url"`
 }
 
 // Update handles PATCH /api/v1/destinations/{id}.
@@ -776,6 +856,29 @@ func (h *DestinationHandler) Update(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	alertsTouched := req.RetentionStaleAfterHours != nil || req.CheckStaleAfterHours != nil ||
+		req.RetentionHealthcheckURL != nil || req.CheckHealthcheckURL != nil
+	if req.RetentionStaleAfterHours != nil {
+		dest.RetentionStaleAfterHours = *req.RetentionStaleAfterHours
+	}
+	if req.CheckStaleAfterHours != nil {
+		dest.CheckStaleAfterHours = *req.CheckStaleAfterHours
+	}
+	if req.RetentionHealthcheckURL != nil {
+		dest.RetentionHealthcheckURL = *req.RetentionHealthcheckURL
+	}
+	if req.CheckHealthcheckURL != nil {
+		dest.CheckHealthcheckURL = *req.CheckHealthcheckURL
+	}
+	// Checked only when the request changes them, like retention.
+	if alertsTouched {
+		if err := validateMaintenanceAlerts(dest.RetentionStaleAfterHours, dest.CheckStaleAfterHours,
+			dest.RetentionHealthcheckURL, dest.CheckHealthcheckURL); err != nil {
+			ErrBadRequest(w, err.Error())
+			return
+		}
+	}
+
 	if retentionTouched {
 		// The admin explicitly saved retention config for this destination —
 		// whatever ambiguity the migration backfill flagged has now been
@@ -895,6 +998,28 @@ func validateCheckSettings(schedule, mode string, subsetPercent int) error {
 // hasNonEmptyCredential reports whether the credentials JSON carries at least
 // one non-empty value. Prevents an edit form that never echoes secrets back
 // from wiping stored credentials with a blank payload (e.g. {"password":""}).
+// validateMaintenanceAlerts checks a destination's staleness alert settings
+// and Healthchecks.io ping URLs.
+func validateMaintenanceAlerts(retentionStale, checkStale int, retentionURL, checkURL string) error {
+	if err := validateStaleAfterHours(retentionStale); err != nil {
+		return errors.New("retention_stale_after_hours: " + err.Error())
+	}
+	if err := validateStaleAfterHours(checkStale); err != nil {
+		return errors.New("check_stale_after_hours: " + err.Error())
+	}
+	if retentionURL != "" {
+		if err := healthcheck.ValidateURL(retentionURL); err != nil {
+			return errors.New("retention_" + err.Error())
+		}
+	}
+	if checkURL != "" {
+		if err := healthcheck.ValidateURL(checkURL); err != nil {
+			return errors.New("check_" + err.Error())
+		}
+	}
+	return nil
+}
+
 func hasNonEmptyCredential(creds string) bool {
 	s := strings.TrimSpace(creds)
 	if s == "" || s == "{}" {

@@ -221,6 +221,19 @@ func ValidateProvider(s ProviderSettings) error {
 // eventTypes are the events a provider can be given a priority for.
 var eventTypes = []string{"job_success", "job_failure", "agent_offline", "agent_online"}
 
+// priorityEvent returns the event whose priority an event of eventType is sent
+// with. A provider has a priority for each of eventTypes only: a staleness
+// breach is as urgent as a failed job, and its end as a successful one.
+func priorityEvent(eventType string) string {
+	switch eventType {
+	case EventPolicyStale, EventDestinationMaintenanceStale:
+		return "job_failure"
+	case EventPolicyStaleResolved, EventDestinationMaintenanceStaleResolved:
+		return "job_success"
+	}
+	return eventType
+}
+
 // providerSendTimeout bounds one delivery to a provider.
 const providerSendTimeout = 15 * time.Second
 
@@ -246,7 +259,7 @@ func SendProvider(ctx context.Context, s ProviderSettings, eventType, title, bod
 	} else {
 		message = title + "\n\n" + body
 	}
-	if p := s.Priorities[eventType]; p != "" {
+	if p := s.Priorities[priorityEvent(eventType)]; p != "" {
 		params["priority"] = p
 	}
 
