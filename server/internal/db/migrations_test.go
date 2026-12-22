@@ -880,6 +880,60 @@ func TestSQLiteMigration_SnapshotSummary(t *testing.T) {
 	}
 }
 
+// TestSQLiteMigration_PolicyExcludeOptions checks that 000049 adds the
+// exclusion options to existing policies switched off, so they back up exactly
+// what they did, and that its down migration removes them again.
+func TestSQLiteMigration_PolicyExcludeOptions(t *testing.T) {
+	if err := InitEncryption(bytes.Repeat([]byte("k"), 32)); err != nil {
+		t.Fatalf("InitEncryption: %v", err)
+	}
+	gdb, err := New(Config{
+		Driver:   "sqlite",
+		DSN:      "file:" + t.TempDir() + "/exclude.db",
+		Logger:   zap.NewNop(),
+		LogLevel: gormlogger.Silent,
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	sqlDB, err := gdb.DB()
+	if err != nil {
+		t.Fatalf("sql.DB: %v", err)
+	}
+	m := newSQLiteMigrator(t, sqlDB)
+	if err := m.Migrate(48); err != nil {
+		t.Fatalf("down 000049: %v", err)
+	}
+	columns := []string{"exclude_caches", "exclude_if_present", "one_file_system"}
+	for _, c := range columns {
+		if gdb.Migrator().HasColumn(&Policy{}, c) {
+			t.Errorf("down migration kept policies.%s", c)
+		}
+	}
+
+	agent := &Agent{Name: "agent"}
+	if err := gdb.Create(agent).Error; err != nil {
+		t.Fatalf("create agent: %v", err)
+	}
+	policy := &Policy{Name: "policy", AgentID: agent.ID, Schedule: "@daily", Sources: `["/data"]`,
+		RepoPassword: EncryptedString("secret"), NotifyOnSuccess: NotifyInherit, NotifyOnFailure: NotifyInherit}
+	if err := gdb.Omit(columns...).Create(policy).Error; err != nil {
+		t.Fatalf("create policy: %v", err)
+	}
+
+	if err := m.Up(); err != nil {
+		t.Fatalf("Up: %v", err)
+	}
+	var got Policy
+	if err := gdb.First(&got, "id = ?", policy.ID).Error; err != nil {
+		t.Fatalf("load policy: %v", err)
+	}
+	if got.ExcludeCaches || got.OneFileSystem || got.ExcludeIfPresent != "[]" {
+		t.Errorf("existing policy after Up: caches %v, if-present %q, one-fs %v; want false, [], false",
+			got.ExcludeCaches, got.ExcludeIfPresent, got.OneFileSystem)
+	}
+}
+
 // TestSQLitePragmasSurviveReconnect checks that foreign_keys and secure_delete
 // are on for every connection, not only the first: database/sql replaces a
 // connection whose query its context interrupted, and the replacement used to

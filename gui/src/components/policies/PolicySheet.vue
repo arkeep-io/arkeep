@@ -204,6 +204,23 @@ type SourceTypeValue = typeof SOURCE_TYPES[number]
 // and used as --stdin-filename.
 const commandSourceNameRe = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/
 
+// textLines splits a one-entry-per-line textarea into its entries: trimmed,
+// without blank lines and "#" comments.
+function textLines(text: string | undefined): string[] {
+  return (text ?? '')
+    .split('\n')
+    .map(l => l.trim())
+    .filter(l => l.length > 0 && !l.startsWith('#'))
+}
+
+// jsonLinesText is the reverse of textLines for a JSON array field of a policy.
+function jsonLinesText(json: string | undefined): string {
+  try {
+    const arr = JSON.parse(json || '[]')
+    return Array.isArray(arr) ? arr.join('\n') : ''
+  } catch { return '' }
+}
+
 const sourceItemSchema = z.object({
   type: z.enum(SOURCE_TYPES),
   // path is required for directory; for docker-volume the selection lives in
@@ -275,6 +292,14 @@ const schema = z.object({
   hook_pre: hookFieldSchema,
   hook_post: hookFieldSchema,
   exclude_patterns_text: z.string().optional(),
+  // "filename[:header]" per line. Mirrors validateExcludeIfPresent in
+  // server/internal/api/policies.go: restic fails on an entry with no file name.
+  exclude_if_present_text: z.string().optional().refine(
+    v => textLines(v).every(l => !l.startsWith(':')),
+    { error: () => t('policySheet.validation.excludeIfPresentName') },
+  ),
+  exclude_caches: z.boolean(),
+  one_file_system: z.boolean(),
 
   resume_interrupted: z.boolean(),
   notify_on_success: z.enum(['inherit', 'always', 'never']),
@@ -557,8 +582,11 @@ function updateHookPostArg(idx: number, val: string) {
 
 const hooksOpen = ref(false)
 
-// Exclude patterns
+// Exclude patterns and restic's other exclusion options
 const { value: excludePatternsText } = useField<string>('exclude_patterns_text')
+const { value: excludeIfPresentText, errorMessage: excludeIfPresentError } = useField<string>('exclude_if_present_text')
+const { value: excludeCaches } = useField<boolean>('exclude_caches')
+const { value: oneFileSystem } = useField<boolean>('one_file_system')
 
 // Resume of backups interrupted by an agent disconnection.
 const { value: resumeInterrupted } = useField<boolean>('resume_interrupted')
@@ -607,6 +635,9 @@ function defaultValues(): FormValues {
     hook_pre: { enabled: false, name: '', command: '', args: [], timeout_secs: 30 },
     hook_post: { enabled: false, name: '', command: '', args: [], timeout_secs: 30 },
     exclude_patterns_text: '',
+    exclude_if_present_text: '',
+    exclude_caches: false,
+    one_file_system: false,
     resume_interrupted: true,
     notify_on_success: 'inherit',
     notify_on_failure: 'inherit',
@@ -764,12 +795,10 @@ function populateForm(p: Policy, asClone = false) {
     ordered_destination_ids: preDestIds,
     hook_pre: parsedPreHook === null ? { enabled: false, name: '', command: '', args: [], timeout_secs: 30 } : { enabled: true, ...parsedPreHook },
     hook_post: parsedPostHook === null ? { enabled: false, name: '', command: '', args: [], timeout_secs: 30 } : { enabled: true, ...parsedPostHook },
-    exclude_patterns_text: (() => {
-      try {
-        const arr = JSON.parse(p.exclude_patterns || '[]')
-        return Array.isArray(arr) ? arr.join('\n') : ''
-      } catch { return '' }
-    })(),
+    exclude_patterns_text: jsonLinesText(p.exclude_patterns),
+    exclude_if_present_text: jsonLinesText(p.exclude_if_present),
+    exclude_caches: p.exclude_caches ?? false,
+    one_file_system: p.one_file_system ?? false,
     // Policies created before this option existed report it as enabled.
     resume_interrupted: p.resume_interrupted ?? true,
     notify_on_success: p.notify_on_success,
@@ -839,12 +868,10 @@ const onSubmit = handleSubmit(async (values) => {
       ),
       hook_pre_backup: serialiseHook(values.hook_pre),
       hook_post_backup: serialiseHook(values.hook_post),
-      exclude_patterns: JSON.stringify(
-        (values.exclude_patterns_text ?? '')
-          .split('\n')
-          .map(l => l.trim())
-          .filter(l => l.length > 0 && !l.startsWith('#'))
-      ),
+      exclude_patterns: JSON.stringify(textLines(values.exclude_patterns_text)),
+      exclude_if_present: JSON.stringify(textLines(values.exclude_if_present_text)),
+      exclude_caches: values.exclude_caches,
+      one_file_system: values.one_file_system,
       resume_interrupted: values.resume_interrupted,
       notify_on_success: values.notify_on_success,
       notify_on_failure: values.notify_on_failure,
@@ -1458,6 +1485,43 @@ function onOpenChange(value: boolean) {
               placeholder="*.log&#10;**/.cache&#10;/tmp"
               class="border-input bg-background placeholder:text-muted-foreground focus-visible:ring-ring flex w-full rounded-md border px-3 py-2 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-1 font-mono"
             />
+          </div>
+          <div class="space-y-2">
+            <div>
+              <p class="text-sm font-medium">{{ t('policySheet.excludeIfPresent') }}</p>
+              <p class="text-muted-foreground text-xs">
+                {{ t('policySheet.excludeIfPresentHelp') }}
+              </p>
+            </div>
+            <textarea
+              id="exclude-if-present"
+              v-model="excludeIfPresentText"
+              rows="2"
+              placeholder=".nobackup"
+              :class="['border-input bg-background placeholder:text-muted-foreground focus-visible:ring-ring flex w-full rounded-md border px-3 py-2 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-1 font-mono',
+                excludeIfPresentError ? 'border-destructive focus-visible:ring-destructive/30' : '']"
+            />
+            <FieldError v-if="excludeIfPresentError">{{ excludeIfPresentError }}</FieldError>
+          </div>
+          <div class="flex items-center justify-between gap-4">
+            <div>
+              <p class="text-sm font-medium">{{ t('policySheet.excludeCaches') }}</p>
+              <p class="text-muted-foreground text-xs">
+                {{ t('policySheet.excludeCachesHelp') }}
+              </p>
+            </div>
+            <Switch id="exclude-caches" :model-value="excludeCaches ?? false"
+              @update:model-value="excludeCaches = $event" />
+          </div>
+          <div class="flex items-center justify-between gap-4">
+            <div>
+              <p class="text-sm font-medium">{{ t('policySheet.oneFileSystem') }}</p>
+              <p class="text-muted-foreground text-xs">
+                {{ t('policySheet.oneFileSystemHelp') }}
+              </p>
+            </div>
+            <Switch id="one-file-system" :model-value="oneFileSystem ?? false"
+              @update:model-value="oneFileSystem = $event" />
           </div>
 
           <!-- Resume interrupted backups -->

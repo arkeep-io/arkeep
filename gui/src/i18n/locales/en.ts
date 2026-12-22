@@ -803,6 +803,15 @@ const en = {
     excludePatterns: 'Exclude Patterns',
     excludeHelp:
       'One pattern per line. Passed as --exclude to restic. Supports glob syntax (e.g. *.log, **/.cache). Lines starting with # are ignored.',
+    excludeIfPresent: 'Exclude directories containing',
+    excludeIfPresentHelp:
+      'One file name per line (e.g. .nobackup): a directory holding such a file is skipped. Add :text after the name to skip only when the file starts with that text. Passed as --exclude-if-present to restic. Lines starting with # are ignored.',
+    excludeCaches: 'Exclude cache directories',
+    excludeCachesHelp:
+      'Skip directories marked as caches with a CACHEDIR.TAG file, as browsers, build tools and package managers do. Passed as --exclude-caches to restic.',
+    oneFileSystem: 'Stay on one file system',
+    oneFileSystemHelp:
+      'Do not descend into other file systems mounted below the sources, such as network shares or removable disks. Passed as --one-file-system to restic. Not supported on Windows, where it is ignored.',
     resumeInterrupted: 'Resume interrupted backups',
     resumeHelp:
       'If the agent disconnects mid-backup — a laptop going to sleep or losing power — run it again as soon as the agent reconnects, instead of waiting for the next scheduled time. Restic keeps whatever was already uploaded, so the retry only transfers what is missing.',
@@ -853,6 +862,7 @@ const en = {
       httpUrl: 'Must be an http(s) URL',
       volumeRequired: 'Select at least one volume or enter its name',
       repositoryPasswordMin: 'Repository password must be at least {min} characters',
+      excludeIfPresentName: 'Each line needs a file name before ":"',
     },
   },
   destinationSheet: {

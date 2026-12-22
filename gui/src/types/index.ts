@@ -255,6 +255,11 @@ export interface Policy {
   hook_pre_backup: string   // JSON string or empty
   hook_post_backup: string  // JSON string or empty
   exclude_patterns: string  // JSON array string or empty
+  // restic --exclude-caches, --exclude-if-present (JSON array of
+  // "filename[:header]") and --one-file-system.
+  exclude_caches: boolean
+  exclude_if_present: string
+  one_file_system: boolean
   enabled: boolean
   // resume_interrupted: re-run a backup automatically when the agent reconnects
   // after having disconnected mid-run.

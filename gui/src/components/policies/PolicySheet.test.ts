@@ -99,6 +99,54 @@ describe('PolicySheet', () => {
     expect(JSON.parse(body!.sources as string)).toEqual([{ type: 'directory', path: '/var/lib/data', label: '' }])
   })
 
+  describe('exclude options', () => {
+    // fillValid fills every required field of a new policy.
+    async function fillValid(wrapper: Awaited<ReturnType<typeof openCreate>>) {
+      await wrapper.find('#policy-name').setValue('Nightly')
+      wrapper.findComponent({ name: 'AsyncCombobox' }).vm.$emit('update:model-value', 'a1')
+      await wrapper.find('#source-path-0').setValue('/var/lib/data')
+      const dest = wrapper.findAll('div.cursor-pointer').find((d) => d.text().includes('Dest 1'))!
+      await dest.trigger('click')
+      await wrapper.find('#repo_password').setValue('long-enough')
+      await wrapper.find('#repo_password_confirm').setValue('long-enough')
+    }
+
+    it('sends them off by default', async () => {
+      const wrapper = await openCreate()
+      await fillValid(wrapper)
+      await submitForm(wrapper)
+
+      expect(createBody()).toMatchObject({
+        exclude_if_present: '[]',
+        exclude_caches: false,
+        one_file_system: false,
+      })
+    })
+
+    it('sends the values set', async () => {
+      const wrapper = await openCreate()
+      await fillValid(wrapper)
+      await wrapper.find('#exclude-if-present').setValue('.nobackup\n# a comment\n\nCACHEDIR.TAG:Signature')
+      await wrapper.find('#exclude-caches').trigger('click')
+      await wrapper.find('#one-file-system').trigger('click')
+      await submitForm(wrapper)
+
+      const body = createBody()
+      expect(body).toMatchObject({ exclude_caches: true, one_file_system: true })
+      expect(JSON.parse(body!.exclude_if_present as string)).toEqual(['.nobackup', 'CACHEDIR.TAG:Signature'])
+    })
+
+    it('rejects an exclude-if-present entry without a file name', async () => {
+      const wrapper = await openCreate()
+      await fillValid(wrapper)
+      await wrapper.find('#exclude-if-present').setValue(':Signature')
+      await submitForm(wrapper)
+
+      expect(wrapper.text()).toContain('Each line needs a file name before ":"')
+      expect(createBody()).toBeUndefined()
+    })
+  })
+
   it('rejects a repository password shorter than the server minimum', async () => {
     const wrapper = await openCreate()
     await wrapper.find('#repo_password').setValue('1234567')

@@ -3,8 +3,10 @@ package scheduler
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -960,6 +962,87 @@ func (q *queueFixture) jobDestinations(job *db.Job) map[uuid.UUID]repositories.J
 
 // TestTriggerNow_SkipsDisabledDestination: a disabled destination of the policy
 // takes no part in the backup and does not appear in the job.
+// TestBackupPayload_ExcludeOptions verifies a policy's exclusion options are
+// sent to the agent in the backup payload, and left out of it when unset.
+func TestBackupPayload_ExcludeOptions(t *testing.T) {
+	tests := []struct {
+		name   string
+		update map[string]any
+		want   backupPayload
+		inJSON bool // whether the three keys appear in the payload at all
+	}{
+		{
+			name:   "unset",
+			update: map[string]any{},
+			want:   backupPayload{},
+		},
+		{
+			name:   "set",
+			inJSON: true,
+			update: map[string]any{
+				"exclude_caches":     true,
+				"exclude_if_present": `[".nobackup","CACHEDIR.TAG:Signature"]`,
+				"one_file_system":    true,
+			},
+			want: backupPayload{
+				ExcludeCaches:    true,
+				ExcludeIfPresent: []string{".nobackup", "CACHEDIR.TAG:Signature"},
+				OneFileSystem:    true,
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s, gdb, policies, jobs := newTestScheduler(t)
+			f := newResumeFixture(t, gdb, policies, jobs)
+			ctx := context.Background()
+			tt.update["sources"] = `[{"type":"directory","path":"/data"}]`
+			if err := gdb.Model(f.policy).Updates(tt.update).Error; err != nil {
+				t.Fatalf("update policy: %v", err)
+			}
+			dest := &db.Destination{Name: "dest", Type: "local", Config: `{"path":"/backups"}`, Enabled: true}
+			if err := s.dests.Create(ctx, dest); err != nil {
+				t.Fatalf("create destination: %v", err)
+			}
+			if err := policies.AddDestination(ctx, &db.PolicyDestination{PolicyID: f.policy.ID, DestinationID: dest.ID}); err != nil {
+				t.Fatalf("attach destination: %v", err)
+			}
+			stream := &recordingStream{}
+			s.agentMgr.Register(f.agentID.String(), "test-host", false, stream)
+
+			if _, err := s.TriggerNow(ctx, f.policy.ID); err != nil {
+				t.Fatalf("TriggerNow: %v", err)
+			}
+
+			sent := stream.sentPayloads()
+			if len(sent) != 1 {
+				t.Fatalf("agent was sent %d jobs, want 1", len(sent))
+			}
+			raw := map[string]json.RawMessage{}
+			if err := json.Unmarshal(sent[0], &raw); err != nil {
+				t.Fatalf("decode payload: %v", err)
+			}
+			for _, key := range []string{"exclude_caches", "exclude_if_present", "one_file_system"} {
+				if _, ok := raw[key]; ok != tt.inJSON {
+					t.Errorf("payload has %q: %v, want %v", key, ok, tt.inJSON)
+				}
+			}
+			var got backupPayload
+			if err := json.Unmarshal(sent[0], &got); err != nil {
+				t.Fatalf("decode payload: %v", err)
+			}
+			if got.ExcludeCaches != tt.want.ExcludeCaches ||
+				!slices.Equal(got.ExcludeIfPresent, tt.want.ExcludeIfPresent) ||
+				got.OneFileSystem != tt.want.OneFileSystem {
+				t.Errorf("payload options = caches %v, if-present %q, one-fs %v; want %v, %q, %v",
+					got.ExcludeCaches, got.ExcludeIfPresent, got.OneFileSystem,
+					tt.want.ExcludeCaches, tt.want.ExcludeIfPresent, tt.want.OneFileSystem)
+			}
+		})
+	}
+}
+
 func TestTriggerNow_SkipsDisabledDestination(t *testing.T) {
 	q := newQueueFixture(t)
 	ctx := context.Background()

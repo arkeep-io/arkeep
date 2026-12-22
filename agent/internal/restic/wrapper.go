@@ -144,6 +144,15 @@ type BackupOptions struct {
 	Tags []string
 	// ExcludePatterns are passed to restic as --exclude flags.
 	ExcludePatterns []string
+	// ExcludeCaches skips directories tagged with a CACHEDIR.TAG file
+	// (--exclude-caches).
+	ExcludeCaches bool
+	// ExcludeIfPresent entries ("filename[:header]") are passed to restic as
+	// --exclude-if-present flags: a directory holding such a file is skipped.
+	ExcludeIfPresent []string
+	// OneFileSystem keeps the backup on the file systems of its sources
+	// (--one-file-system). Ignored on Windows, where restic refuses it.
+	OneFileSystem bool
 	// Host is recorded as the snapshot's hostname (--host). Set so a Dockerized
 	// agent does not stamp its container ID, which changes on every recreate.
 	// Empty leaves restic's default (os.Hostname).
@@ -372,6 +381,18 @@ func buildBackupArgs(opts BackupOptions, goos string) []string {
 	for _, ex := range opts.ExcludePatterns {
 		args = append(args, "--exclude", ex)
 	}
+	if opts.ExcludeCaches {
+		args = append(args, "--exclude-caches")
+	}
+	for _, name := range opts.ExcludeIfPresent {
+		args = append(args, "--exclude-if-present", name)
+	}
+	// restic fails the whole backup with --one-file-system on Windows, so the
+	// option is left out there (Backup logs it) rather than breaking every run
+	// of a policy shared by Linux and Windows agents.
+	if opts.OneFileSystem && goos != "windows" {
+		args = append(args, "--one-file-system")
+	}
 	if opts.Host != "" {
 		args = append(args, "--host", opts.Host)
 	}
@@ -394,6 +415,9 @@ func (w *Wrapper) Backup(ctx context.Context, dest Destination, opts BackupOptio
 		return nil, err
 	}
 
+	if opts.OneFileSystem && runtime.GOOS == "windows" {
+		w.logger.Warn("one-file-system is not supported by restic on Windows, backing up without it")
+	}
 	args := buildBackupArgs(opts, runtime.GOOS)
 
 	var result BackupResult
