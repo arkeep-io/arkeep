@@ -292,7 +292,7 @@ func TestBuildCmd_SFTPRepository(t *testing.T) {
 	cmd := w.buildCmd(context.Background(), dest, []string{"snapshots"})
 
 	if !hasRcloneProgramOpt(cmd.Args, "/fake/rclone") {
-		t.Errorf("expected -o rclone.program=/fake/rclone in args, got %v", cmd.Args)
+		t.Errorf(`expected -o rclone.program="/fake/rclone" in args, got %v`, cmd.Args)
 	}
 	if got := envVar(cmd.Env, "RCLONE_CONFIG_ARKEEPSFTP_HOST"); got != "backup.example.com" {
 		t.Errorf("rclone remote host env not propagated, got %q", got)
@@ -383,6 +383,42 @@ func TestBuildCmd_SFTPKnownHosts(t *testing.T) {
 	}
 }
 
+// restic splits the rclone.program option like a shell command line and,
+// outside quotes, treats backslashes and spaces as separators. buildCmd must
+// quote the path, or a Windows path becomes the program "C:".
+func TestBuildCmd_RcloneProgramQuoted(t *testing.T) {
+	const winBin = `C:\ProgramData\Arkeep\bin\rclone.exe`
+	w := &Wrapper{resticBin: "/fake/restic", rcloneBin: winBin}
+	dest := Destination{Type: DestSFTP, RepoURL: "rclone:arkeepsftp:/volume1/backup"}
+
+	cmd := w.buildCmd(context.Background(), dest, []string{"snapshots"})
+
+	want := `rclone.program="C:\ProgramData\Arkeep\bin\rclone.exe"`
+	if !slices.Contains(cmd.Args, want) {
+		t.Errorf("expected %s in args, got %v", want, cmd.Args)
+	}
+}
+
+func TestQuoteRcloneProgram(t *testing.T) {
+	tests := []struct {
+		name string
+		bin  string
+		want string
+	}{
+		{"unix path", "/var/lib/arkeep/bin/rclone", `"/var/lib/arkeep/bin/rclone"`},
+		{"windows path", `C:\ProgramData\Arkeep\bin\rclone.exe`, `"C:\ProgramData\Arkeep\bin\rclone.exe"`},
+		{"path with spaces", `C:\Program Files\Arkeep\rclone.exe`, `"C:\Program Files\Arkeep\rclone.exe"`},
+		{"path with a double quote", `/opt/a"b/rclone`, `'/opt/a"b/rclone'`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := quoteRcloneProgram(tt.bin); got != tt.want {
+				t.Errorf("quoteRcloneProgram(%q) = %s, want %s", tt.bin, got, tt.want)
+			}
+		})
+	}
+}
+
 // Pure local/s3 destinations must NOT get the rclone.program option.
 func TestBuildCmd_NonRcloneNoRcloneProgram(t *testing.T) {
 	w := &Wrapper{resticBin: "/fake/restic", rcloneBin: "/fake/rclone"}
@@ -441,10 +477,10 @@ func TestBuildCmd_ResticCacheDir(t *testing.T) {
 }
 
 // hasRcloneProgramOpt reports whether args contains the consecutive pair
-// "-o" "rclone.program=<bin>".
+// "-o" "rclone.program=<bin>", with bin quoted as buildCmd quotes it.
 func hasRcloneProgramOpt(args []string, bin string) bool {
 	for i := 0; i+1 < len(args); i++ {
-		if args[i] == "-o" && args[i+1] == "rclone.program="+bin {
+		if args[i] == "-o" && args[i+1] == "rclone.program="+quoteRcloneProgram(bin) {
 			return true
 		}
 	}
