@@ -1043,3 +1043,68 @@ func TestSQLiteRepairsMigration43LeftDirty(t *testing.T) {
 		t.Error("notification_delivery_queue has no provider_id: 000043 was not applied")
 	}
 }
+
+// TestSQLiteMigration_PolicyRateLimits checks that 000054 adds the transfer
+// rate limits to existing policies at 0, which keeps the agent's default, and
+// that its down migration removes them again.
+func TestSQLiteMigration_PolicyRateLimits(t *testing.T) {
+	if err := InitEncryption(bytes.Repeat([]byte("k"), 32)); err != nil {
+		t.Fatalf("InitEncryption: %v", err)
+	}
+	gdb, err := New(Config{
+		Driver:   "sqlite",
+		DSN:      "file:" + t.TempDir() + "/limits.db",
+		Logger:   zap.NewNop(),
+		LogLevel: gormlogger.Silent,
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	sqlDB, err := gdb.DB()
+	if err != nil {
+		t.Fatalf("sql.DB: %v", err)
+	}
+	m := newSQLiteMigrator(t, sqlDB)
+	if err := m.Migrate(48); err != nil {
+		t.Fatalf("down 000054: %v", err)
+	}
+	columns := []string{"limit_upload_kib", "limit_download_kib"}
+	for _, c := range columns {
+		if gdb.Migrator().HasColumn(&Policy{}, c) {
+			t.Errorf("down migration kept policies.%s", c)
+		}
+	}
+
+	agent := &Agent{Name: "agent"}
+	if err := gdb.Create(agent).Error; err != nil {
+		t.Fatalf("create agent: %v", err)
+	}
+	policy := &Policy{Name: "policy", AgentID: agent.ID, Schedule: "@daily", Sources: `["/data"]`,
+		RepoPassword: EncryptedString("secret"), NotifyOnSuccess: NotifyInherit, NotifyOnFailure: NotifyInherit}
+	if err := gdb.Omit(columns...).Create(policy).Error; err != nil {
+		t.Fatalf("create policy: %v", err)
+	}
+
+	if err := m.Up(); err != nil {
+		t.Fatalf("Up: %v", err)
+	}
+	var got Policy
+	if err := gdb.First(&got, "id = ?", policy.ID).Error; err != nil {
+		t.Fatalf("load policy: %v", err)
+	}
+	if got.LimitUploadKiB != 0 || got.LimitDownloadKiB != 0 {
+		t.Errorf("existing policy after Up: limits %d/%d, want 0/0", got.LimitUploadKiB, got.LimitDownloadKiB)
+	}
+
+	got.LimitUploadKiB, got.LimitDownloadKiB = 512, 10240
+	if err := gdb.Save(&got).Error; err != nil {
+		t.Fatalf("save limits: %v", err)
+	}
+	var reloaded Policy
+	if err := gdb.First(&reloaded, "id = ?", policy.ID).Error; err != nil {
+		t.Fatalf("reload policy: %v", err)
+	}
+	if reloaded.LimitUploadKiB != 512 || reloaded.LimitDownloadKiB != 10240 {
+		t.Errorf("limits after save = %d/%d, want 512/10240", reloaded.LimitUploadKiB, reloaded.LimitDownloadKiB)
+	}
+}

@@ -52,6 +52,8 @@ type config struct {
 	grpcInsecure   bool
 	dockerHostRoot string
 	hostname       string
+	limitUpload    string
+	limitDownload  string
 
 	allowEphemeralLocal bool
 }
@@ -93,6 +95,8 @@ receives backup jobs, and executes them using the embedded restic binary.`,
 	root.PersistentFlags().StringVar(&cfg.serverHTTPAddr, "server-http-addr", envOrDefault("ARKEEP_SERVER_HTTP_ADDR", ""), "Base URL of the server HTTP API for enrollment (default: derived from --server-addr with port 8080)")
 	root.PersistentFlags().StringVar(&cfg.dockerHostRoot, "docker-host-root", envOrDefault("ARKEEP_DOCKER_HOST_ROOT", ""), "Container path where the host filesystem is mounted (default: /hostfs when running inside Docker, empty otherwise). Override only if you mount the host filesystem at a custom path.")
 	root.PersistentFlags().StringVar(&cfg.hostname, "hostname", envOrDefault("ARKEEP_AGENT_HOSTNAME", ""), "Hostname reported to the server and recorded on snapshots (default: the host's hostname, read from <docker-host-root>/etc/hostname inside Docker)")
+	root.PersistentFlags().StringVar(&cfg.limitUpload, "limit-upload", envOrDefault("ARKEEP_LIMIT_UPLOAD", ""), "Default upload rate limit for restic, e.g. 512KiB or 10MiB (per second; a bare number is KiB/s, empty is no limit). Not applied to local destinations; a policy's own limit replaces it for its backups")
+	root.PersistentFlags().StringVar(&cfg.limitDownload, "limit-download", envOrDefault("ARKEEP_LIMIT_DOWNLOAD", ""), "Default download rate limit for restic, e.g. 512KiB or 10MiB (per second; a bare number is KiB/s, empty is no limit). Not applied to local destinations; a policy's own limit replaces it for its backups")
 	// ParseBool, not == "true": the Home Assistant Supervisor passes a boolean
 	// option as "True".
 	allowEphemeral, _ := strconv.ParseBool(os.Getenv("ARKEEP_ALLOW_EPHEMERAL_LOCAL_DESTINATION"))
@@ -107,6 +111,19 @@ func (c *config) secretsFromEnv() {
 	if c.sharedSecret == "" {
 		c.sharedSecret = os.Getenv("ARKEEP_AGENT_SECRET")
 	}
+}
+
+// rateLimits reads --limit-upload and --limit-download.
+func (c *config) rateLimits() (restic.Limits, error) {
+	up, err := restic.ParseRate(c.limitUpload)
+	if err != nil {
+		return restic.Limits{}, fmt.Errorf("--limit-upload (ARKEEP_LIMIT_UPLOAD): %w", err)
+	}
+	down, err := restic.ParseRate(c.limitDownload)
+	if err != nil {
+		return restic.Limits{}, fmt.Errorf("--limit-download (ARKEEP_LIMIT_DOWNLOAD): %w", err)
+	}
+	return restic.Limits{UploadKiB: up, DownloadKiB: down}, nil
 }
 
 func newVersionCmd() *cobra.Command {
@@ -151,6 +168,13 @@ func run(ctx context.Context, cfg *config) error {
 		zap.String("source", hostnameSource),
 	)
 
+	// Read the rate limits before doing anything else: an agent that cannot
+	// apply the limit it was given must not saturate the link instead.
+	limits, err := cfg.rateLimits()
+	if err != nil {
+		return err
+	}
+
 	// --- Signal handling ---
 	ctx, cancel := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer cancel()
@@ -164,6 +188,13 @@ func run(ctx context.Context, cfg *config) error {
 		return fmt.Errorf("failed to prepare restic/rclone binaries: %w", err)
 	}
 	logger.Info("restic and rclone binaries ready")
+	wrapper.SetDefaultLimits(limits)
+	if limits != (restic.Limits{}) {
+		logger.Info("default transfer rate limits set (KiB/s, 0 = none; not applied to local destinations)",
+			zap.Int("upload_kib", limits.UploadKiB),
+			zap.Int("download_kib", limits.DownloadKiB),
+		)
+	}
 
 	// --- Docker client (optional) ---
 	// Docker is best-effort: if the socket is unavailable or the daemon is

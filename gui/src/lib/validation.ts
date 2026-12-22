@@ -26,6 +26,23 @@ export function isHttpURL(v: string): boolean {
   }
 }
 
+// MAX_RATE_LIMIT_KIB mirrors maxRateLimitKiB on the server: the largest
+// transfer rate limit of a policy, in KiB/s (10 GiB/s). 0 means the agent's
+// default limit.
+export const MAX_RATE_LIMIT_KIB = 10 * 1024 * 1024
+
+// RATE_UNITS are the units a transfer rate limit is typed in, with their size
+// in KiB/s, which is what the server stores.
+export const RATE_UNITS = { KiB: 1, MiB: 1024 } as const
+export type RateUnit = keyof typeof RATE_UNITS
+
+// splitRateKiB shows a stored rate in the largest unit that keeps it a whole
+// number: 10240 KiB/s is 10 MiB/s, 1536 KiB/s stays in KiB/s.
+export function splitRateKiB(kib: number): { amount: number; unit: RateUnit } {
+  if (kib > 0 && kib % RATE_UNITS.MiB === 0) return { amount: kib / RATE_UNITS.MiB, unit: 'MiB' }
+  return { amount: kib, unit: 'KiB' }
+}
+
 // MAX_RETENTION_KEEP mirrors maxRetentionKeep on the server: the largest
 // keep-last/hourly/daily/weekly/monthly/yearly value of a retention.
 export const MAX_RETENTION_KEEP = 1000

@@ -806,6 +806,12 @@ const en = {
     resumeInterrupted: 'Resume interrupted backups',
     resumeHelp:
       'If the agent disconnects mid-backup — a laptop going to sleep or losing power — run it again as soon as the agent reconnects, instead of waiting for the next scheduled time. Restic keeps whatever was already uploaded, so the retry only transfers what is missing.',
+    bandwidth: 'Bandwidth limits',
+    bandwidthHelp:
+      "Cap how fast this policy's backups upload and download, so they do not take the whole link. 0 uses the agent's default limit (ARKEEP_LIMIT_UPLOAD and ARKEEP_LIMIT_DOWNLOAD on the agent), which is none unless it is set. Passed to restic as --limit-upload and --limit-download.",
+    uploadLimit: 'Upload limit',
+    downloadLimit: 'Download limit',
+    rateUnit: '{unit}/s',
     notifications: 'Notifications',
     notificationsHelp:
       "Overrides the event toggles in Settings → Notifications (email, webhook and notification providers) for this policy's jobs.",
