@@ -85,6 +85,12 @@ type ConnectedAgent struct {
 
 	// session identifies this connection. See SessionToken.
 	session SessionToken
+
+	// closeStream ends the StreamJobs RPC that holds stream, nil for a stream
+	// registered without one (tests). Called when the connection is replaced
+	// or declared stale: the agent then sees its stream end and reconnects,
+	// instead of keeping a stream the server no longer dispatches to.
+	closeStream func()
 }
 
 // send writes a message on the agent's StreamJobs stream. gRPC forbids
@@ -197,14 +203,28 @@ func New(logger *zap.Logger) *Manager {
 //
 // Called by the gRPC server when an agent opens a StreamJobs stream.
 func (m *Manager) Register(agentID, hostname string, dockerAvailable bool, stream proto.AgentService_StreamJobsServer) SessionToken {
+	return m.RegisterStream(agentID, hostname, dockerAvailable, stream, nil)
+}
+
+// RegisterStream is Register for the gRPC server, which also hands over
+// closeStream, the function that ends the StreamJobs RPC of stream. The
+// manager calls it when the connection leaves the registry while its stream
+// is still open: replaced by a newer connection, or declared stale by the
+// heartbeat watchdog. Without it, such a stream stays open, the agent keeps
+// heartbeating, and the server shows it online while it can dispatch it
+// nothing.
+func (m *Manager) RegisterStream(agentID, hostname string, dockerAvailable bool, stream proto.AgentService_StreamJobsServer, closeStream func()) SessionToken {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	if _, exists := m.agents[agentID]; exists {
+	if old, exists := m.agents[agentID]; exists {
 		m.logger.Warn("replacing existing agent connection",
 			zap.String("agent_id", agentID),
 			zap.String("hostname", hostname),
 		)
+		if old.closeStream != nil {
+			old.closeStream()
+		}
 	}
 
 	m.nextSession++
@@ -218,6 +238,7 @@ func (m *Manager) Register(agentID, hostname string, dockerAvailable bool, strea
 		stream:          stream,
 		sendMu:          &sync.Mutex{},
 		session:         session,
+		closeStream:     closeStream,
 	}
 
 	m.logger.Info("agent connected",
@@ -300,6 +321,12 @@ func (m *Manager) DeregisterStale(agentID string, before time.Time) bool {
 	}
 
 	delete(m.agents, agentID)
+	// The agent may still hold its stream open (a stall rather than a lost
+	// connection): end it, so the agent reconnects with a stream the server
+	// dispatches to.
+	if agent.closeStream != nil {
+		agent.closeStream()
+	}
 
 	m.logger.Info("agent disconnected (heartbeat timeout)",
 		zap.String("agent_id", agentID),
