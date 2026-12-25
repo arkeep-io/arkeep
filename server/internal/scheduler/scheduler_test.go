@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/google/uuid"
@@ -646,6 +647,85 @@ func TestDispatch_AllDestinationsUnavailable(t *testing.T) {
 	}
 	if notif.jobFailed != 1 {
 		t.Errorf("NotifyJobFailed called %d times, want 1", notif.jobFailed)
+	}
+}
+
+// flakyDests is a DestinationRepository whose next load or claim fails, as on a
+// database that is locked or too slow.
+type flakyDests struct {
+	repositories.DestinationRepository
+	load, claim func(context.Context) error
+}
+
+func (f *flakyDests) GetByID(ctx context.Context, id uuid.UUID) (*db.Destination, error) {
+	if fail := f.load; fail != nil {
+		f.load = nil
+		return nil, fail(ctx)
+	}
+	return f.DestinationRepository.GetByID(ctx, id)
+}
+
+func (f *flakyDests) TryAcquireBusyAll(ctx context.Context, ids []uuid.UUID, jobID uuid.UUID, mode string) (bool, error) {
+	if fail := f.claim; fail != nil {
+		f.claim = nil
+		return false, fail(ctx)
+	}
+	return f.DestinationRepository.TryAcquireBusyAll(ctx, ids, jobID, mode)
+}
+
+// TestDispatch_ClaimFails_Queues is the regression case for issue #578: a
+// backup whose destinations could not be claimed because the database failed or
+// was too slow waits in the queue, which retries it, instead of staying pending
+// until its connected agent reconnects.
+func TestDispatch_ClaimFails_Queues(t *testing.T) {
+	locked := func(context.Context) error { return errors.New("database is locked") }
+	timeout := func(ctx context.Context) error {
+		<-ctx.Done()
+		return ctx.Err()
+	}
+
+	for _, tc := range []struct {
+		name  string
+		dests flakyDests
+	}{
+		{"claim fails", flakyDests{claim: locked}},
+		{"claim times out", flakyDests{claim: timeout}},
+		{"load times out", flakyDests{load: timeout}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			q := newQueueFixture(t)
+			dest := q.dest("slow-db")
+			tc.dests.DestinationRepository = q.s.dests
+			q.s.dests = &tc.dests
+			queue := destqueue.New(q.jobs, &tc.dests, repositories.NewSettingsRepository(q.gdb), q.s.agentMgr, zap.NewNop())
+			queue.RegisterStarter("backup", q.s)
+			q.s.SetQueue(queue)
+
+			// A bubble's clock is fake: the dispatch timeout really expires, at once.
+			synctest.Test(t, func(t *testing.T) {
+				q.t = t
+				job := q.dispatch(dest)
+
+				if got := q.status(job); got != "waiting" {
+					t.Fatalf("job status = %q, want \"waiting\"", got)
+				}
+				if sent := q.stream.sent(); len(sent) != 0 {
+					t.Errorf("agent was sent %v before the destination was claimed, want nothing", sent)
+				}
+
+				queue.Drain(context.Background())
+
+				if got := q.status(job); got != "pending" {
+					t.Errorf("job status after drain = %q, want \"pending\" (sent to the agent)", got)
+				}
+				if sent := q.stream.sent(); len(sent) != 1 || sent[0] != proto.JobType_JOB_TYPE_BACKUP {
+					t.Errorf("agent was sent %v, want exactly one backup", sent)
+				}
+				if h := q.holders(dest); len(h) != 1 || h[0] != job.ID {
+					t.Errorf("holders = %v, want only the started job %s", h, job.ID)
+				}
+			})
+		})
 	}
 }
 
