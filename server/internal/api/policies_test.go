@@ -1294,3 +1294,115 @@ func TestPolicyHandler_Destinations(t *testing.T) {
 		}
 	})
 }
+
+// TestPolicyHandler_RateLimits locks the create/update contract for the
+// limit_upload_kib and limit_download_kib options.
+func TestPolicyHandler_RateLimits(t *testing.T) {
+	body := func(agentID string) map[string]any {
+		return map[string]any{
+			"name":          "limited-policy",
+			"agent_id":      agentID,
+			"schedule":      "@daily",
+			"sources":       `[{"type":"directory","path":"/data"}]`,
+			"repo_password": "supersecret",
+		}
+	}
+	type policyBody struct {
+		ID               string `json:"id"`
+		LimitUploadKiB   int    `json:"limit_upload_kib"`
+		LimitDownloadKiB int    `json:"limit_download_kib"`
+	}
+
+	t.Run("default to 0 when omitted", func(t *testing.T) {
+		e := newTestEnv(t)
+		agentID := createDBAgent(t, e.deps, "test-agent").ID.String()
+
+		resp := e.post(t, "/api/v1/policies", e.adminToken(t), body(agentID))
+		assertStatus(t, resp, http.StatusCreated)
+
+		var data policyBody
+		decodeData(t, resp, &data)
+		if data.LimitUploadKiB != 0 || data.LimitDownloadKiB != 0 {
+			t.Errorf("limits = %d/%d, want 0/0", data.LimitUploadKiB, data.LimitDownloadKiB)
+		}
+	})
+
+	t.Run("stores explicit values on create", func(t *testing.T) {
+		e := newTestEnv(t)
+		agentID := createDBAgent(t, e.deps, "test-agent").ID.String()
+		b := body(agentID)
+		b["limit_upload_kib"] = 512
+		b["limit_download_kib"] = 10240
+
+		resp := e.post(t, "/api/v1/policies", e.adminToken(t), b)
+		assertStatus(t, resp, http.StatusCreated)
+
+		var data policyBody
+		decodeData(t, resp, &data)
+		stored, err := e.deps.policies.GetByID(context.Background(), mustParsePolicyUUID(t, data.ID))
+		if err != nil {
+			t.Fatalf("GetByID: %v", err)
+		}
+		if stored.LimitUploadKiB != 512 || stored.LimitDownloadKiB != 10240 {
+			t.Errorf("stored limits = %d/%d, want 512/10240", stored.LimitUploadKiB, stored.LimitDownloadKiB)
+		}
+	})
+
+	t.Run("can be changed one at a time and cleared", func(t *testing.T) {
+		e := newTestEnv(t)
+		agentID := createDBAgent(t, e.deps, "test-agent").ID.String()
+		b := body(agentID)
+		b["limit_upload_kib"] = 512
+		resp := e.post(t, "/api/v1/policies", e.adminToken(t), b)
+		assertStatus(t, resp, http.StatusCreated)
+		var created policyBody
+		decodeData(t, resp, &created)
+
+		for _, tc := range []struct {
+			patch    map[string]any
+			wantUp   int
+			wantDown int
+		}{
+			{map[string]any{"limit_download_kib": 2048}, 512, 2048},
+			{map[string]any{"name": "renamed"}, 512, 2048},
+			{map[string]any{"limit_upload_kib": 0, "limit_download_kib": 0}, 0, 0},
+		} {
+			resp = e.patch(t, "/api/v1/policies/"+created.ID, e.adminToken(t), tc.patch)
+			assertStatus(t, resp, http.StatusOK)
+
+			var updated policyBody
+			decodeData(t, resp, &updated)
+			if updated.LimitUploadKiB != tc.wantUp || updated.LimitDownloadKiB != tc.wantDown {
+				t.Errorf("limits after PATCH %v = %d/%d, want %d/%d",
+					tc.patch, updated.LimitUploadKiB, updated.LimitDownloadKiB, tc.wantUp, tc.wantDown)
+			}
+		}
+	})
+
+	t.Run("rejects a value out of range", func(t *testing.T) {
+		for _, field := range []string{"limit_upload_kib", "limit_download_kib"} {
+			for _, v := range []any{-1, 10*1024*1024 + 1, "512"} {
+				e := newTestEnv(t)
+				agentID := createDBAgent(t, e.deps, "test-agent").ID.String()
+				b := body(agentID)
+				b[field] = v
+				assertStatus(t, e.post(t, "/api/v1/policies", e.adminToken(t), b), http.StatusBadRequest)
+
+				resp := e.post(t, "/api/v1/policies", e.adminToken(t), body(agentID))
+				assertStatus(t, resp, http.StatusCreated)
+				var created policyBody
+				decodeData(t, resp, &created)
+				resp = e.patch(t, "/api/v1/policies/"+created.ID, e.adminToken(t), map[string]any{field: v})
+				assertStatus(t, resp, http.StatusBadRequest)
+			}
+		}
+	})
+
+	t.Run("accepts the maximum", func(t *testing.T) {
+		e := newTestEnv(t)
+		agentID := createDBAgent(t, e.deps, "test-agent").ID.String()
+		b := body(agentID)
+		b["limit_upload_kib"] = maxRateLimitKiB
+		assertStatus(t, e.post(t, "/api/v1/policies", e.adminToken(t), b), http.StatusCreated)
+	})
+}

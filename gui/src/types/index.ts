@@ -270,6 +270,10 @@ export interface Policy {
   notify_on_failure: NotifyOverride
   // Healthchecks.io ping URL; empty = no pings. Only admins may change it.
   healthcheck_url: string
+  // Transfer rate limits of the policy's backups in KiB/s (restic
+  // --limit-upload / --limit-download); 0 = the agent's default.
+  limit_upload_kib: number
+  limit_download_kib: number
   destinations: PolicyDestination[]
   last_run_at: string | null
   next_run_at: string | null

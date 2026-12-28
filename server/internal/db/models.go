@@ -396,8 +396,13 @@ type Policy struct {
 	// it on start, success and failure (see internal/healthcheck). Empty
 	// disables the pings.
 	HealthcheckURL string `gorm:"type:text;not null;default:''"`
-	LastRunAt      *time.Time
-	NextRunAt      *time.Time
+	// LimitUploadKiB and LimitDownloadKiB cap the transfer rates of the
+	// policy's backups in KiB/s (restic --limit-upload and --limit-download).
+	// 0 keeps the agent's own default limit, if it has one.
+	LimitUploadKiB   int `gorm:"column:limit_upload_kib;not null;default:0"`
+	LimitDownloadKiB int `gorm:"column:limit_download_kib;not null;default:0"`
+	LastRunAt        *time.Time
+	NextRunAt        *time.Time
 }
 
 // Values of Policy.NotifyOnSuccess / Policy.NotifyOnFailure.

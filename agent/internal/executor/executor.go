@@ -104,6 +104,11 @@ type backupPayload struct {
 	ExcludeCaches    bool     `json:"exclude_caches,omitempty"`
 	ExcludeIfPresent []string `json:"exclude_if_present,omitempty"`
 	OneFileSystem    bool     `json:"one_file_system,omitempty"`
+	// LimitUploadKiB and LimitDownloadKiB are the policy's transfer rate
+	// limits in KiB/s. Each replaces the agent's default limit for this
+	// backup when set; 0 keeps the default.
+	LimitUploadKiB   int `json:"limit_upload_kib,omitempty"`
+	LimitDownloadKiB int `json:"limit_download_kib,omitempty"`
 }
 
 // retentionSweepPayload is the JSON payload for a standalone JOB_TYPE_FORGET
@@ -779,6 +784,7 @@ func (e *Executor) executeBackup(ctx context.Context, job JobAssignment, sink Lo
 			Password:  payload.RepoPassword,
 			Env:       dest.Env,
 			MustExist: dest.RepoMustExist,
+			Limits:    restic.Limits{UploadKiB: payload.LimitUploadKiB, DownloadKiB: payload.LimitDownloadKiB},
 		}
 
 		onProgress := func(ev restic.ProgressEvent) error {
