@@ -267,7 +267,13 @@ useLiveRefresh('audit', fetchEntries)
                                 <TableCell class="text-sm text-muted-foreground whitespace-nowrap">
                                     {{ formatDate(entry.created_at) }}
                                 </TableCell>
-                                <TableCell class="text-sm">{{ entry.user_email }}</TableCell>
+                                <TableCell class="text-sm">
+                                    {{ entry.user_email }}
+                                    <span v-if="entry.api_token_name" class="block text-xs text-muted-foreground"
+                                        data-testid="audit-api-token">
+                                        {{ t('audit.viaToken', { name: entry.api_token_name }) }}
+                                    </span>
+                                </TableCell>
                                 <TableCell>
                                     <Badge variant="outline" :class="actionBadgeClass(entry.action)">
                                         {{ entry.action }}

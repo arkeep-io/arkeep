@@ -570,8 +570,11 @@ type AuditFilter struct {
 	UserID       *uuid.UUID
 	Action       string // prefix match: "policy." matches all policy events
 	ResourceType string
-	From         *time.Time
-	To           *time.Time
+	// APITokenID keeps the entries written for requests made with that API
+	// token.
+	APITokenID *uuid.UUID
+	From       *time.Time
+	To         *time.Time
 }
 
 // -----------------------------------------------------------------------------
