@@ -6,4 +6,6 @@ allowBuilds:
 permissions:
   '@tanstack/vue-table':
     skills: false
+  'vue-router':
+    skills: false
 savePrefix: ''
