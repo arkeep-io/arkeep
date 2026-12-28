@@ -358,11 +358,13 @@ func TestInterruptedStatusIsAccepted(t *testing.T) {
 }
 
 // staleAlertDestinationColumns are the writable destination columns added by
-// 000051, left out when a test creates a destination at an older version.
+// 000051 and later, left out when a test creates a destination at an older
+// version.
 var staleAlertDestinationColumns = []string{
 	"retention_stale_after_hours", "check_stale_after_hours",
 	"retention_healthcheck_url", "check_healthcheck_url",
 	"retention_stale_watched_from", "check_stale_watched_from",
+	"maintenance_credentials",
 }
 
 // staleAlertPolicyColumns are the writable policy columns added by 000051.
@@ -1099,6 +1101,56 @@ func TestSQLiteMigration_APITokenScopes(t *testing.T) {
 	}
 }
 
+// TestSQLiteMigration_DestinationMaintenanceCredentials checks that 000053
+// adds maintenance_credentials empty to existing destinations, so every job
+// keeps the one credential set it had, and that its down migration removes the
+// column again.
+func TestSQLiteMigration_DestinationMaintenanceCredentials(t *testing.T) {
+	if err := InitEncryption(bytes.Repeat([]byte("k"), 32)); err != nil {
+		t.Fatalf("InitEncryption: %v", err)
+	}
+	gdb, err := New(Config{
+		Driver:   "sqlite",
+		DSN:      "file:" + t.TempDir() + "/maintenance-credentials.db",
+		Logger:   zap.NewNop(),
+		LogLevel: gormlogger.Silent,
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	sqlDB, err := gdb.DB()
+	if err != nil {
+		t.Fatalf("sql.DB: %v", err)
+	}
+	m := newSQLiteMigrator(t, sqlDB)
+	if err := m.Migrate(52); err != nil {
+		t.Fatalf("down 000053: %v", err)
+	}
+	if gdb.Migrator().HasColumn(&Destination{}, "maintenance_credentials") {
+		t.Fatal("down migration kept destinations.maintenance_credentials")
+	}
+
+	dest := &Destination{Name: "s3", Type: "s3", Config: `{"bucket":"b","endpoint":"e"}`, Enabled: true,
+		Credentials: EncryptedString(`{"access_key":"k","secret_key":"s"}`)}
+	if err := gdb.Omit("maintenance_credentials").Create(dest).Error; err != nil {
+		t.Fatalf("create destination: %v", err)
+	}
+
+	if err := m.Up(); err != nil {
+		t.Fatalf("Up: %v", err)
+	}
+	var got Destination
+	if err := gdb.First(&got, "id = ?", dest.ID).Error; err != nil {
+		t.Fatalf("load destination: %v", err)
+	}
+	if got.MaintenanceCredentials != "" {
+		t.Errorf("existing destination after Up: maintenance credentials %q, want none", got.MaintenanceCredentials)
+	}
+	if got.Credentials != dest.Credentials {
+		t.Errorf("existing destination after Up: credentials changed")
+	}
+}
+
 // TestSQLitePragmasSurviveReconnect checks that foreign_keys and secure_delete
 // are on for every connection, not only the first: database/sql replaces a
 // connection whose query its context interrupted, and the replacement used to
@@ -1285,7 +1337,7 @@ func TestSQLiteMigration_PolicyRateLimits(t *testing.T) {
 	}
 	m := newSQLiteMigrator(t, sqlDB)
 	if err := m.Migrate(49); err != nil {
-		t.Fatalf("down 000050: %v", err)
+		t.Fatalf("down 000053: %v", err)
 	}
 	columns := []string{"limit_upload_kib", "limit_download_kib"}
 	for _, c := range columns {
