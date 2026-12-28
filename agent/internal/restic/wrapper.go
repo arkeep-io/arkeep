@@ -1515,20 +1515,22 @@ func killAndWait(cmd *exec.Cmd) {
 	_ = cmd.Wait()
 }
 
-// quoteRcloneProgram quotes the rclone path for restic's "rclone.program"
-// option. restic splits that option like a shell command line, and outside
-// quotes it treats whitespace and backslashes as separators. An unquoted
-// Windows path such as C:\ProgramData\Arkeep\bin\rclone.exe therefore becomes
-// the program "C:", and every rclone or SFTP destination fails with:
-// exec: "C:": executable file not found in %PATH%.
-// Inside quotes restic keeps backslashes and spaces, so the path stays whole
-// on every platform. Single quotes are the fallback for a path that contains
-// a double quote.
-func quoteRcloneProgram(bin string) string {
+// rcloneProgramOption returns the value of restic's "-o" flag that sets
+// rclone.program to bin. restic parses it twice, so it is encoded twice:
+//   - the option value is split like a shell command line, where whitespace
+//     and backslashes outside quotes are separators: an unquoted
+//     C:\ProgramData\Arkeep\bin\rclone.exe becomes the program "C:". The path
+//     is therefore quoted, with single quotes if it contains a double quote.
+//   - the flag itself is a comma-separated list read as CSV, which rejects a
+//     quote inside an unquoted field. The whole option is therefore one quoted
+//     CSV field, with the quotes in it doubled.
+func rcloneProgramOption(bin string) string {
+	quote := `"`
 	if strings.Contains(bin, `"`) {
-		return "'" + bin + "'"
+		quote = "'"
 	}
-	return `"` + bin + `"`
+	option := "rclone.program=" + quote + bin + quote
+	return `"` + strings.ReplaceAll(option, `"`, `""`) + `"`
 }
 
 // buildCmd constructs the exec.Cmd for a restic invocation.
@@ -1544,7 +1546,7 @@ func (w *Wrapper) buildCmd(ctx context.Context, dest Destination, args []string)
 	// SFTP destinations are also routed through rclone, so key off the repo URL
 	// prefix rather than the destination type.
 	if strings.HasPrefix(dest.RepoURL, "rclone:") {
-		args = append([]string{"-o", "rclone.program=" + quoteRcloneProgram(w.rcloneBin)}, args...)
+		args = append([]string{"-o", rcloneProgramOption(w.rcloneBin)}, args...)
 	}
 
 	cmd := exec.CommandContext(ctx, w.resticBin, args...)
