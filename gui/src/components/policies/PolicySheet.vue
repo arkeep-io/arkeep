@@ -14,6 +14,7 @@ import {
   FieldLabel,
 } from '@/components/ui/field'
 import CronHint from '@/components/shared/CronHint.vue'
+import StaleAlertField from '@/components/shared/StaleAlertField.vue'
 import { AsyncCombobox } from '@/components/ui/async-combobox'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -61,6 +62,7 @@ import {
   integerInRange, isHttpURL, MAX_HOOK_TIMEOUT_SECS, MAX_RATE_LIMIT_KIB, MIN_REPO_PASSWORD_LENGTH,
   RATE_UNITS, splitRateKiB, type RateUnit,
 } from '@/lib/validation'
+import { staleAfterHours, staleHours, staleHoursRule, staleMode, type StaleMode } from '@/lib/staleness'
 
 const authStore = useAuthStore()
 const { t } = useI18n()
@@ -314,6 +316,9 @@ const schema = z.object({
   limit_upload_unit: z.enum(['KiB', 'MiB']),
   limit_download: integerInRange(0, MAX_RATE_LIMIT_KIB),
   limit_download_unit: z.enum(['KiB', 'MiB']),
+  stale_mode: z.enum(['auto', 'custom', 'off']),
+  // Checked in superRefine, only for a custom limit.
+  stale_hours: z.unknown(),
 }).superRefine((data, ctx) => {
   // The amount's own rule allows MAX_RATE_LIMIT_KIB; in MiB/s the bound is
   // lower. Mirrors validateRateLimit on the server, which sees KiB/s.
@@ -326,6 +331,10 @@ const schema = z.object({
         message: t('validation.wholeNumberBetween', { min: 0, max: MAX_RATE_LIMIT_KIB / factor }),
       })
     }
+  }
+  if (data.stale_mode === 'custom') {
+    const result = staleHoursRule.safeParse(data.stale_hours)
+    if (!result.success) ctx.addIssue({ code: 'custom', path: ['stale_hours'], message: result.error.issues[0]!.message })
   }
   // A docker-volume row keeps its ticked volumes outside the form values
   // (selectedVolumes); a name typed in the manual fallback input is its path.
@@ -639,6 +648,10 @@ async function sendTestPing() {
   }
 }
 
+// Staleness alert: no successful backup for too long.
+const { value: staleModeValue } = useField<StaleMode>('stale_mode')
+const { value: staleHoursValue, errorMessage: staleHoursError } = useField<number | string>('stale_hours')
+
 const NOTIFY_OVERRIDE_OPTIONS: { value: NotifyOverride; labelKey: string }[] = [
   { value: 'inherit', labelKey: 'policySheet.notifyInherit' },
   { value: 'always', labelKey: 'policySheet.notifyAlways' },
@@ -674,6 +687,8 @@ function defaultValues(): FormValues {
     limit_upload_unit: 'KiB',
     limit_download: 0,
     limit_download_unit: 'KiB',
+    stale_mode: 'auto' as StaleMode,
+    stale_hours: 24 as number | string,
   }
 }
 
@@ -846,6 +861,8 @@ function populateForm(p: Policy, asClone = false) {
         limit_download_unit: down.unit,
       }
     })(),
+    stale_mode: staleMode(p.stale_after_hours),
+    stale_hours: staleHours(p.stale_after_hours),
   } as unknown as FormValues)
 
   const match = SCHEDULE_PRESETS.value.find(s => s.value === p.schedule)
@@ -919,6 +936,7 @@ const onSubmit = handleSubmit(async (values) => {
       notify_on_failure: values.notify_on_failure,
       limit_upload_kib: values.limit_upload * RATE_UNITS[values.limit_upload_unit],
       limit_download_kib: values.limit_download * RATE_UNITS[values.limit_download_unit],
+      stale_after_hours: staleAfterHours(values.stale_mode, values.stale_hours as number | string),
     }
     // Admin only on the server. Non-admins leave it out, so editing or cloning
     // a policy whose URL an admin set doesn't get refused.
@@ -1668,6 +1686,14 @@ function onOpenChange(value: boolean) {
               </Select>
             </div>
           </div>
+
+          <Separator />
+
+          <!-- Staleness alert -->
+          <StaleAlertField id="policy-stale" v-model:mode="staleModeValue" v-model:hours="staleHoursValue"
+            :label="t('policySheet.staleAlert')" :help="t('policySheet.staleAlertHelp')"
+            :limit-hours="isEdit && props.policy?.stale_after_hours === -1 ? props.policy?.stale_limit_hours : undefined"
+            :error="staleHoursError" />
 
           <Separator />
 

@@ -132,6 +132,11 @@ func (r *policyRepository) UpdateNextRunAt(ctx context.Context, id uuid.UUID, ne
 	return r.after(id, r.PolicyRepository.UpdateNextRunAt(ctx, id, nextRunAt))
 }
 
+func (r *policyRepository) SetStaleSince(ctx context.Context, id uuid.UUID, since *time.Time) (bool, error) {
+	changed, err := r.PolicyRepository.SetStaleSince(ctx, id, since)
+	return r.afterIf(id, changed, err)
+}
+
 func (r *policyRepository) CreateWithDestinations(ctx context.Context, policy *db.Policy, dests []db.PolicyDestination) error {
 	err := r.PolicyRepository.CreateWithDestinations(ctx, policy, dests)
 	return r.after(policy.ID, err)
@@ -194,6 +199,11 @@ func (r *destinationRepository) ResetRepoInitialized(ctx context.Context, id uui
 
 func (r *destinationRepository) Delete(ctx context.Context, id uuid.UUID) error {
 	return r.after(id, r.DestinationRepository.Delete(ctx, id))
+}
+
+func (r *destinationRepository) SetStaleSince(ctx context.Context, id uuid.UUID, kind string, since *time.Time) (bool, error) {
+	changed, err := r.DestinationRepository.SetStaleSince(ctx, id, kind, since)
+	return r.afterIf(id, changed, err)
 }
 
 func (r *destinationRepository) UpdateLastCheck(ctx context.Context, destinationID, jobID uuid.UUID, status string, at time.Time) error {
