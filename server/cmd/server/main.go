@@ -167,7 +167,7 @@ func run(ctx context.Context, cfg *config) error {
 		return fmt.Errorf("invalid --trusted-proxies / ARKEEP_TRUSTED_PROXIES: %w", err)
 	}
 	if cfg.metricsToken == "" {
-		logger.Warn("/metrics is public: set ARKEEP_METRICS_TOKEN to require a bearer token, or block it at the reverse proxy")
+		logger.Warn("/metrics is public and leaves out the per-policy and per-destination metrics: set ARKEEP_METRICS_TOKEN to require a bearer token and include them, or block it at the reverse proxy")
 	}
 
 	// Password reset links are only ever built from the configured base URL,
@@ -292,6 +292,13 @@ func run(ctx context.Context, cfg *config) error {
 	// Go runtime and process metrics (from default collectors) are included automatically.
 	m := metrics.New(prometheus.DefaultRegisterer)
 	metrics.RegisterAgentsGauge(prometheus.DefaultRegisterer, agentMgr.ConnectedAgentsCount)
+	// The per-policy and per-destination gauges carry names and query the
+	// database on every scrape, so they are never exposed without a token.
+	if cfg.metricsToken != "" {
+		if err := metrics.RegisterStateCollector(prometheus.DefaultRegisterer, repositories.NewMetricsRepository(gormDB), logger); err != nil {
+			return fmt.Errorf("failed to register per-policy metrics: %w", err)
+		}
+	}
 
 	// --- Recover jobs orphaned by a server restart ---
 	// A job that was running when the process stopped has no stream teardown to
