@@ -124,9 +124,10 @@ func (r *gormDestinationRepository) ResetRepoInitialized(ctx context.Context, id
 }
 
 // Delete soft-deletes a destination by ID and wipes its stored secrets
-// (credentials and repository password) in the same transaction. The row
-// itself is kept so snapshots and job history keep resolving the destination's
-// name, type and config, but nothing sensitive outlives the deletion: restoring
+// (backup and maintenance credentials, repository password) in the same
+// transaction. The row itself is kept so snapshots and job history keep
+// resolving the destination's name, type and config, but nothing sensitive
+// outlives the deletion: restoring
 // a snapshot of a deleted destination requires the caller to supply the
 // credentials again.
 // Returns ErrNotFound if no live record exists.
@@ -135,8 +136,9 @@ func (r *gormDestinationRepository) Delete(ctx context.Context, id uuid.UUID) er
 		result := tx.Model(&db.Destination{}).
 			Where("id = ?", id).
 			Updates(map[string]any{
-				"credentials":   "",
-				"repo_password": "",
+				"credentials":             "",
+				"maintenance_credentials": "",
+				"repo_password":           "",
 			})
 		if result.Error != nil {
 			return fmt.Errorf("destinations: delete: wipe secrets: %w", result.Error)
