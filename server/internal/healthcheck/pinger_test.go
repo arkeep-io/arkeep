@@ -113,7 +113,7 @@ func TestValidateURL(t *testing.T) {
 
 func TestPing_TruncatesBodyAndReportsHTTPErrors(t *testing.T) {
 	rec := newPingRecorder(t)
-	p := NewPinger(&fakeJobs{}, &fakePolicies{}, zap.NewNop())
+	p := NewPinger(&fakeJobs{}, &fakePolicies{}, nil, zap.NewNop())
 
 	if err := p.Ping(context.Background(), rec.srv.URL+"/abc", EventLog, "", strings.Repeat("x", maxBodyBytes+10)); err != nil {
 		t.Fatalf("Ping: %v", err)
@@ -167,7 +167,7 @@ func TestReportJob(t *testing.T) {
 				JobDestination:  db.JobDestination{Status: "succeeded", SnapshotID: "snap1", SizeBytes: 2048},
 				DestinationName: "s3",
 			}}}
-			p := NewPinger(jobs, &fakePolicies{policy: policy}, zap.NewNop())
+			p := NewPinger(jobs, &fakePolicies{policy: policy}, nil, zap.NewNop())
 
 			p.ReportJob(context.Background(), jobID, tt.status, "boom")
 
@@ -197,4 +197,100 @@ func TestReportJob(t *testing.T) {
 func TestReportJob_NilPinger(t *testing.T) {
 	var p *Pinger
 	p.ReportJob(context.Background(), uuid.New(), "succeeded", "") // must not panic
+}
+
+type fakeDestinations struct{ dest *db.Destination }
+
+func (f *fakeDestinations) GetByID(_ context.Context, _ uuid.UUID) (*db.Destination, error) {
+	return f.dest, nil
+}
+
+// TestReportJob_Maintenance checks that retention and check jobs ping their
+// destination's own check, and only that one.
+func TestReportJob_Maintenance(t *testing.T) {
+	jobID := uuid.New()
+	destID := uuid.New()
+
+	tests := []struct {
+		name       string
+		jobType    string
+		status     string
+		retention  bool // RetentionHealthcheckURL set
+		check      bool // CheckHealthcheckURL set
+		wantPath   string
+		wantInBody string
+	}{
+		{"retention start", "retention", "running", true, false, "/retention/start", "Arkeep retention running\ndestination: nas"},
+		{"retention success", "retention", "succeeded", true, true, "/retention", "destination nas: succeeded"},
+		{"retention failure", "retention", "failed", true, false, "/retention/fail", "message: boom"},
+		{"check success", "check", "succeeded", true, true, "/check", "Arkeep check succeeded"},
+		{"check cancelled", "check", "cancelled", false, true, "/check/fail", "Arkeep check cancelled"},
+		{"retention without its url", "retention", "succeeded", false, true, "", ""},
+		{"check without its url", "check", "failed", true, false, "", ""},
+		{"repair ignored", "repair", "succeeded", true, true, "", ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rec := newPingRecorder(t)
+			dest := &db.Destination{Name: "nas"}
+			dest.ID = destID
+			if tt.retention {
+				dest.RetentionHealthcheckURL = rec.srv.URL + "/retention"
+			}
+			if tt.check {
+				dest.CheckHealthcheckURL = rec.srv.URL + "/check"
+			}
+			job := &db.Job{Type: tt.jobType}
+			job.ID = jobID
+			jobs := &fakeJobs{job: job, dests: []repositories.JobDestinationWithName{{
+				JobDestination:  db.JobDestination{DestinationID: destID, Status: tt.status},
+				DestinationName: "nas",
+			}}}
+			p := NewPinger(jobs, &fakePolicies{}, &fakeDestinations{dest: dest}, zap.NewNop())
+
+			p.ReportJob(context.Background(), jobID, tt.status, "boom")
+
+			pings := rec.all()
+			if tt.wantPath == "" {
+				if len(pings) != 0 {
+					t.Fatalf("got %d pings, want none", len(pings))
+				}
+				return
+			}
+			if len(pings) != 1 {
+				t.Fatalf("got %d pings, want 1", len(pings))
+			}
+			if pings[0].Path != tt.wantPath || pings[0].RawQuery != "rid="+jobID.String() {
+				t.Errorf("ping = %s?%s, want %s?rid=%s", pings[0].Path, pings[0].RawQuery, tt.wantPath, jobID)
+			}
+			if !strings.Contains(pings[0].Body, tt.wantInBody) {
+				t.Errorf("body %q does not contain %q", pings[0].Body, tt.wantInBody)
+			}
+		})
+	}
+}
+
+// TestReportSkipped checks that a skipped scheduled run pings /fail on the
+// check of its kind with the reason, and nothing without a URL.
+func TestReportSkipped(t *testing.T) {
+	rec := newPingRecorder(t)
+	dest := &db.Destination{Name: "nas", CheckHealthcheckURL: rec.srv.URL + "/check"}
+	p := NewPinger(&fakeJobs{}, &fakePolicies{}, &fakeDestinations{dest: dest}, zap.NewNop())
+
+	p.ReportSkipped(context.Background(), dest, "retention", "agent offline")
+	p.ReportSkipped(context.Background(), dest, "check", "maintenance agent a1 is not connected")
+
+	pings := rec.all()
+	if len(pings) != 1 {
+		t.Fatalf("got %d pings, want 1", len(pings))
+	}
+	if pings[0].Path != "/check/fail" || pings[0].RawQuery != "" {
+		t.Errorf("ping = %s?%s, want /check/fail without rid", pings[0].Path, pings[0].RawQuery)
+	}
+	if !strings.Contains(pings[0].Body, "Arkeep check skipped\ndestination: nas\nreason: maintenance agent a1 is not connected") {
+		t.Errorf("body = %q", pings[0].Body)
+	}
+
+	var nilPinger *Pinger
+	nilPinger.ReportSkipped(context.Background(), dest, "check", "x") // must not panic
 }

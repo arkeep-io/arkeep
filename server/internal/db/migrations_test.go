@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"os"
+	"slices"
 	"testing"
 	"time"
 
@@ -46,7 +47,7 @@ func TestSQLiteMigrationsDownUp_InterruptedStatus(t *testing.T) {
 		t.Fatalf("create policy: %v", err)
 	}
 	dest := &Destination{Name: "d", Type: "local", Config: `{"path":"/tmp/r"}`, Enabled: true}
-	if err := gdb.Create(dest).Error; err != nil {
+	if err := gdb.Omit(staleAlertDestinationColumns...).Create(dest).Error; err != nil {
 		t.Fatalf("create destination: %v", err)
 	}
 	job := &Job{PolicyID: &policy.ID, AgentID: agent.ID, Type: "backup", Status: "interrupted"}
@@ -109,7 +110,7 @@ func TestSQLiteMigrationsDownUp_NullablePolicyJob(t *testing.T) {
 	}
 
 	dest := &Destination{Name: "imported", Type: "rclone", Config: "{}", Enabled: true}
-	if err := gdb.Create(dest).Error; err != nil {
+	if err := gdb.Omit(staleAlertDestinationColumns...).Create(dest).Error; err != nil {
 		t.Fatalf("create destination: %v", err)
 	}
 	if err := gdb.Create(&Snapshot{
@@ -168,7 +169,7 @@ func TestSQLiteMigrationsDownUp_SkippedStatus(t *testing.T) {
 		t.Fatalf("create policy: %v", err)
 	}
 	dest := &Destination{Name: "d", Type: "local", Config: `{"path":"/tmp/r"}`, Enabled: true}
-	if err := gdb.Create(dest).Error; err != nil {
+	if err := gdb.Omit(staleAlertDestinationColumns...).Create(dest).Error; err != nil {
 		t.Fatalf("create destination: %v", err)
 	}
 	job := &Job{PolicyID: &policy.ID, AgentID: agent.ID, Type: "backup", Status: "pending"}
@@ -244,7 +245,7 @@ func TestSQLiteMigrationDownUp_WaitingStatus(t *testing.T) {
 		t.Fatalf("create policy: %v", err)
 	}
 	dest := &Destination{Name: "d", Type: "local", Config: `{"path":"/tmp/r"}`, Enabled: true}
-	if err := gdb.Create(dest).Error; err != nil {
+	if err := gdb.Omit(staleAlertDestinationColumns...).Create(dest).Error; err != nil {
 		t.Fatalf("create destination: %v", err)
 	}
 	prior := uuid.New()
@@ -323,7 +324,7 @@ func TestInterruptedStatusIsAccepted(t *testing.T) {
 		t.Fatalf("create policy: %v", err)
 	}
 	dest := &Destination{Name: "d", Type: "local", Config: `{}`, Enabled: true}
-	if err := gdb.Create(dest).Error; err != nil {
+	if err := gdb.Omit(staleAlertDestinationColumns...).Create(dest).Error; err != nil {
 		t.Fatalf("create destination: %v", err)
 	}
 
@@ -355,6 +356,17 @@ func TestInterruptedStatusIsAccepted(t *testing.T) {
 		t.Errorf("ResumeAttempt = %d, want 2", stored.ResumeAttempt)
 	}
 }
+
+// staleAlertDestinationColumns are the writable destination columns added by
+// 000051, left out when a test creates a destination at an older version.
+var staleAlertDestinationColumns = []string{
+	"retention_stale_after_hours", "check_stale_after_hours",
+	"retention_healthcheck_url", "check_healthcheck_url",
+	"retention_stale_watched_from", "check_stale_watched_from",
+}
+
+// staleAlertPolicyColumns are the writable policy columns added by 000051.
+var staleAlertPolicyColumns = []string{"stale_after_hours", "stale_watched_from"}
 
 func newSQLiteMigrator(t *testing.T, sqlDB *sql.DB) *migrate.Migrate {
 	t.Helper()
@@ -471,7 +483,7 @@ func TestSQLiteMigration_DestinationLocks(t *testing.T) {
 	jobs := map[string]*Job{}
 	for name, h := range holders {
 		d := &Destination{Name: name, Type: "local", Config: `{"path":"/r"}`, Enabled: true}
-		if err := gdb.Create(d).Error; err != nil {
+		if err := gdb.Omit(staleAlertDestinationColumns...).Create(d).Error; err != nil {
 			t.Fatalf("create destination: %v", err)
 		}
 		j := &Job{AgentID: agent.ID, Type: h.jobType, Status: h.status}
@@ -692,7 +704,7 @@ func TestSQLiteMigration_DestinationRepoInitialized(t *testing.T) {
 	dests := map[string]*Destination{}
 	for _, name := range []string{"backed-up", "command", "sized", "snapshot", "failed", "new"} {
 		d := &Destination{Name: name, Type: "local", Config: `{"path":"/r"}`, Enabled: true}
-		if err := gdb.Create(d).Error; err != nil {
+		if err := gdb.Omit(staleAlertDestinationColumns...).Create(d).Error; err != nil {
 			t.Fatalf("create destination: %v", err)
 		}
 		dests[name] = d
@@ -860,7 +872,7 @@ func TestSQLiteMigration_SnapshotSummary(t *testing.T) {
 	}
 
 	dest := &Destination{Name: "dest", Type: "local", Config: `{"path":"/r"}`, Enabled: true}
-	if err := gdb.Create(dest).Error; err != nil {
+	if err := gdb.Omit(staleAlertDestinationColumns...).Create(dest).Error; err != nil {
 		t.Fatalf("create destination: %v", err)
 	}
 	snap := &Snapshot{DestinationID: dest.ID, SnapshotID: "abc", SizeBytes: 10, SnapshotAt: time.Now().UTC()}
@@ -917,8 +929,8 @@ func TestSQLiteMigration_PolicyExcludeOptions(t *testing.T) {
 	}
 	policy := &Policy{Name: "policy", AgentID: agent.ID, Schedule: "@daily", Sources: `["/data"]`,
 		RepoPassword: EncryptedString("secret"), NotifyOnSuccess: NotifyInherit, NotifyOnFailure: NotifyInherit}
-	// 000050 adds columns too, missing at this version.
-	missing := append([]string{"limit_upload_kib", "limit_download_kib"}, columns...)
+	// Later migrations add columns too, missing at this version.
+	missing := slices.Concat(columns, []string{"limit_upload_kib", "limit_download_kib"}, staleAlertPolicyColumns)
 	if err := gdb.Omit(missing...).Create(policy).Error; err != nil {
 		t.Fatalf("create policy: %v", err)
 	}
@@ -933,6 +945,80 @@ func TestSQLiteMigration_PolicyExcludeOptions(t *testing.T) {
 	if got.ExcludeCaches || got.OneFileSystem || got.ExcludeIfPresent != "[]" {
 		t.Errorf("existing policy after Up: caches %v, if-present %q, one-fs %v; want false, [], false",
 			got.ExcludeCaches, got.ExcludeIfPresent, got.OneFileSystem)
+	}
+}
+
+// TestSQLiteMigration_StalenessAlerts checks that 000051 adds the staleness
+// alerts to existing policies and destinations turned off, so an upgrade does
+// not alert about all of them at once, with no breach recorded and no ping
+// URLs, and that its down migration removes the columns again.
+func TestSQLiteMigration_StalenessAlerts(t *testing.T) {
+	if err := InitEncryption(bytes.Repeat([]byte("k"), 32)); err != nil {
+		t.Fatalf("InitEncryption: %v", err)
+	}
+	gdb, err := New(Config{
+		Driver:   "sqlite",
+		DSN:      "file:" + t.TempDir() + "/stale.db",
+		Logger:   zap.NewNop(),
+		LogLevel: gormlogger.Silent,
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	sqlDB, err := gdb.DB()
+	if err != nil {
+		t.Fatalf("sql.DB: %v", err)
+	}
+	m := newSQLiteMigrator(t, sqlDB)
+	if err := m.Migrate(50); err != nil {
+		t.Fatalf("down 000051: %v", err)
+	}
+	policyColumns := append([]string{"stale_since"}, staleAlertPolicyColumns...)
+	for _, c := range policyColumns {
+		if gdb.Migrator().HasColumn(&Policy{}, c) {
+			t.Errorf("down migration kept policies.%s", c)
+		}
+	}
+	destinationColumns := append([]string{"retention_stale_since", "check_stale_since"}, staleAlertDestinationColumns...)
+	for _, c := range destinationColumns {
+		if gdb.Migrator().HasColumn(&Destination{}, c) {
+			t.Errorf("down migration kept destinations.%s", c)
+		}
+	}
+
+	agent := &Agent{Name: "agent"}
+	if err := gdb.Create(agent).Error; err != nil {
+		t.Fatalf("create agent: %v", err)
+	}
+	policy := &Policy{Name: "policy", AgentID: agent.ID, Schedule: "@daily", Sources: `["/data"]`,
+		RepoPassword: EncryptedString("secret"), NotifyOnSuccess: NotifyInherit, NotifyOnFailure: NotifyInherit}
+	if err := gdb.Omit(policyColumns...).Create(policy).Error; err != nil {
+		t.Fatalf("create policy: %v", err)
+	}
+	dest := &Destination{Name: "dest", Type: "local", Config: `{"path":"/r"}`, Enabled: true}
+	if err := gdb.Omit(staleAlertDestinationColumns...).Create(dest).Error; err != nil {
+		t.Fatalf("create destination: %v", err)
+	}
+
+	if err := m.Up(); err != nil {
+		t.Fatalf("Up: %v", err)
+	}
+	var gotPolicy Policy
+	if err := gdb.First(&gotPolicy, "id = ?", policy.ID).Error; err != nil {
+		t.Fatalf("load policy: %v", err)
+	}
+	if gotPolicy.StaleAfterHours != StaleOff || gotPolicy.StaleSince != nil {
+		t.Errorf("existing policy after Up: stale_after_hours %d, stale_since %v; want %d, nil",
+			gotPolicy.StaleAfterHours, gotPolicy.StaleSince, StaleOff)
+	}
+	var gotDest Destination
+	if err := gdb.First(&gotDest, "id = ?", dest.ID).Error; err != nil {
+		t.Fatalf("load destination: %v", err)
+	}
+	if gotDest.RetentionStaleAfterHours != StaleOff || gotDest.CheckStaleAfterHours != StaleOff ||
+		gotDest.RetentionStaleSince != nil || gotDest.CheckStaleSince != nil ||
+		gotDest.RetentionHealthcheckURL != "" || gotDest.CheckHealthcheckURL != "" {
+		t.Errorf("existing destination after Up: %+v; want alerts off, no breach, no ping URLs", gotDest)
 	}
 }
 
@@ -1137,7 +1223,8 @@ func TestSQLiteMigration_PolicyRateLimits(t *testing.T) {
 	}
 	policy := &Policy{Name: "policy", AgentID: agent.ID, Schedule: "@daily", Sources: `["/data"]`,
 		RepoPassword: EncryptedString("secret"), NotifyOnSuccess: NotifyInherit, NotifyOnFailure: NotifyInherit}
-	if err := gdb.Omit(columns...).Create(policy).Error; err != nil {
+	missing := slices.Concat(columns, staleAlertPolicyColumns) // added after this version
+	if err := gdb.Omit(missing...).Create(policy).Error; err != nil {
 		t.Fatalf("create policy: %v", err)
 	}
 

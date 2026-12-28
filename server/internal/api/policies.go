@@ -20,6 +20,7 @@ import (
 	"github.com/arkeep-io/arkeep/server/internal/policyutil"
 	"github.com/arkeep-io/arkeep/server/internal/repositories"
 	"github.com/arkeep-io/arkeep/server/internal/scheduler"
+	"github.com/arkeep-io/arkeep/server/internal/staleness"
 )
 
 // PolicyHandler groups all policy-related HTTP handlers.
@@ -86,12 +87,19 @@ type policyResponse struct {
 	HealthcheckURL    string `json:"healthcheck_url"`
 	// LimitUploadKiB / LimitDownloadKiB: transfer rate limits of the
 	// policy's backups in KiB/s; 0 keeps the agent's default.
-	LimitUploadKiB   int                         `json:"limit_upload_kib"`
-	LimitDownloadKiB int                         `json:"limit_download_kib"`
-	Destinations     []policyDestinationResponse `json:"destinations"`
-	LastRunAt        *string                     `json:"last_run_at"`
-	NextRunAt        *string                     `json:"next_run_at"`
-	CreatedAt        string                      `json:"created_at"`
+	LimitUploadKiB   int `json:"limit_upload_kib"`
+	LimitDownloadKiB int `json:"limit_download_kib"`
+	// StaleAfterHours is the staleness alert setting (-1 automatic, 0 off,
+	// else hours), StaleLimitHours the limit in effect in hours (0 when the
+	// policy is not watched) and StaleSince when the current breach was
+	// reported (null if none).
+	StaleAfterHours int                         `json:"stale_after_hours"`
+	StaleLimitHours int                         `json:"stale_limit_hours"`
+	StaleSince      *string                     `json:"stale_since"`
+	Destinations    []policyDestinationResponse `json:"destinations"`
+	LastRunAt       *string                     `json:"last_run_at"`
+	NextRunAt       *string                     `json:"next_run_at"`
+	CreatedAt       string                      `json:"created_at"`
 	// RecentJobs holds the policy's latest backup runs, newest first. Only
 	// the list endpoint fills it; it is omitted elsewhere.
 	RecentJobs []policyRecentJobResponse `json:"recent_jobs,omitempty"`
@@ -153,8 +161,13 @@ func policyToResponse(p *db.Policy, destinations []repositories.PolicyDestinatio
 		HealthcheckURL:    p.HealthcheckURL,
 		LimitUploadKiB:    p.LimitUploadKiB,
 		LimitDownloadKiB:  p.LimitDownloadKiB,
+		StaleAfterHours:   p.StaleAfterHours,
+		StaleSince:        formatOptionalTime(p.StaleSince),
 		Destinations:      make([]policyDestinationResponse, len(destinations)),
 		CreatedAt:         p.CreatedAt.UTC().Format(time.RFC3339),
+	}
+	if p.Enabled {
+		resp.StaleLimitHours = hours(staleness.Limit(p.StaleAfterHours, p.Schedule, time.Local, time.Now()))
 	}
 
 	for i, pd := range destinations {
@@ -293,9 +306,12 @@ type createPolicyRequest struct {
 	HealthcheckURL string `json:"healthcheck_url"`
 	// LimitUploadKiB / LimitDownloadKiB are optional transfer rate limits in
 	// KiB/s: omitted or 0 keeps the agent's default.
-	LimitUploadKiB   int                       `json:"limit_upload_kib"`
-	LimitDownloadKiB int                       `json:"limit_download_kib"`
-	Destinations     []destinationEntryRequest `json:"destinations"`
+	LimitUploadKiB   int `json:"limit_upload_kib"`
+	LimitDownloadKiB int `json:"limit_download_kib"`
+	// StaleAfterHours is optional: omitted means automatic (db.StaleAuto),
+	// derived from the schedule.
+	StaleAfterHours *int                      `json:"stale_after_hours"`
+	Destinations    []destinationEntryRequest `json:"destinations"`
 }
 
 // destinationEntryRequest represents a single destination entry in a create/update request.
@@ -388,6 +404,10 @@ func (h *PolicyHandler) Create(w http.ResponseWriter, r *http.Request) {
 		HealthcheckURL:    req.HealthcheckURL,
 		LimitUploadKiB:    req.LimitUploadKiB,
 		LimitDownloadKiB:  req.LimitDownloadKiB,
+		StaleAfterHours:   db.StaleAuto,
+	}
+	if req.StaleAfterHours != nil {
+		policy.StaleAfterHours = *req.StaleAfterHours
 	}
 
 	if err := h.repo.CreateWithDestinations(r.Context(), policy, dests); err != nil {
@@ -537,6 +557,7 @@ type updatePolicyRequest struct {
 	HealthcheckURL    *string                   `json:"healthcheck_url"`
 	LimitUploadKiB    *int                      `json:"limit_upload_kib"`
 	LimitDownloadKiB  *int                      `json:"limit_download_kib"`
+	StaleAfterHours   *int                      `json:"stale_after_hours"`
 	Destinations      []destinationEntryRequest `json:"destinations"`
 }
 
@@ -565,6 +586,8 @@ func (h *PolicyHandler) Update(w http.ResponseWriter, r *http.Request) {
 		ErrInternal(w)
 		return
 	}
+
+	watch := policyStaleWatch(policy)
 
 	if req.Name != nil {
 		if *req.Name == "" {
@@ -709,12 +732,23 @@ func (h *PolicyHandler) Update(w http.ResponseWriter, r *http.Request) {
 	if req.OneFileSystem != nil {
 		policy.OneFileSystem = *req.OneFileSystem
 	}
+	if req.StaleAfterHours != nil {
+		if err := validateStaleAfterHours(*req.StaleAfterHours); err != nil {
+			ErrBadRequest(w, "stale_after_hours: "+err.Error())
+			return
+		}
+		policy.StaleAfterHours = *req.StaleAfterHours
+	}
 
 	var dests []db.PolicyDestination // nil leaves the destinations unchanged
 	if len(req.Destinations) > 0 {
 		if dests, ok = h.policyDestinations(w, r, req.Destinations); !ok {
 			return
 		}
+	}
+
+	if policyStaleWatch(policy) != watch {
+		policy.StaleWatchedFrom = new(time.Now().UTC())
 	}
 
 	if err := h.repo.UpdateWithDestinations(r.Context(), policy, dests); err != nil {
@@ -913,6 +947,11 @@ func validateCreatePolicy(req *createPolicyRequest) error {
 	}
 	if err := validateRateLimit(req.LimitDownloadKiB); err != nil {
 		return errors.New("limit_download_kib: " + err.Error())
+	}
+	if req.StaleAfterHours != nil {
+		if err := validateStaleAfterHours(*req.StaleAfterHours); err != nil {
+			return errors.New("stale_after_hours: " + err.Error())
+		}
 	}
 	return nil
 }

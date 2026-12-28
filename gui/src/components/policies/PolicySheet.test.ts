@@ -147,6 +147,35 @@ describe('PolicySheet', () => {
     })
   })
 
+  describe('overdue alert', () => {
+    // setStaleMode picks the mode of the policy's staleness alert.
+    async function setStaleMode(wrapper: Awaited<ReturnType<typeof openCreate>>, mode: string) {
+      wrapper.findComponent({ name: 'StaleAlertField' }).findComponent({ name: 'Select' }).vm.$emit('update:modelValue', mode)
+      await wrapper.vm.$nextTick()
+    }
+
+    it('rejects a custom limit out of range', async () => {
+      const wrapper = await openCreate()
+      await setStaleMode(wrapper, 'custom')
+      await wrapper.find('#policy-stale-hours').setValue('9000')
+      await submitForm(wrapper)
+
+      expect(wrapper.text()).toContain('Must be a whole number between 1 and 8760')
+      expect(createBody()).toBeUndefined()
+    })
+
+    it('ignores the hours of an alert that is off', async () => {
+      const wrapper = await openCreate()
+      await setStaleMode(wrapper, 'custom')
+      await wrapper.find('#policy-stale-hours').setValue('')
+      await setStaleMode(wrapper, 'off')
+      await submitForm(wrapper)
+
+      expect(wrapper.text()).not.toContain('Must be a whole number between 1 and 8760')
+      expect(wrapper.text()).not.toContain('A value is required')
+    })
+  })
+
   it('rejects a repository password shorter than the server minimum', async () => {
     const wrapper = await openCreate()
     await wrapper.find('#repo_password').setValue('1234567')
@@ -287,6 +316,7 @@ describe('PolicySheet', () => {
         exclude_patterns: '[]', exclude_caches: false, exclude_if_present: '[]', one_file_system: false, enabled: true, resume_interrupted: true,
         notify_on_success: 'inherit', notify_on_failure: 'inherit', healthcheck_url: '',
         limit_upload_kib: 1536, limit_download_kib: 10240,
+        stale_after_hours: 0, stale_limit_hours: 0, stale_since: null,
         destinations: [], last_run_at: null, next_run_at: null, created_at: '', updated_at: '',
       } satisfies Policy
       // The sheet reloads the full record when it opens.
