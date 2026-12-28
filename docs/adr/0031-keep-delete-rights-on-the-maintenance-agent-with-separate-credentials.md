@@ -1,7 +1,7 @@
 # 0031. Keep delete rights on the maintenance agent with separate credentials
 
-- **Status:** Proposed
-- **Date:** 2026-12-03
+- **Status:** Accepted
+- **Date:** 2026-12-28
 - **Deciders:** Arkeep maintainers
 
 ## Context
