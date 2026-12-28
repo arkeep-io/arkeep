@@ -132,7 +132,7 @@ func (r *gormDestinationRepository) ResetRepoInitialized(ctx context.Context, id
 // credentials again.
 // Returns ErrNotFound if no live record exists.
 func (r *gormDestinationRepository) Delete(ctx context.Context, id uuid.UUID) error {
-	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		result := tx.Model(&db.Destination{}).
 			Where("id = ?", id).
 			Updates(map[string]any{
@@ -151,6 +151,11 @@ func (r *gormDestinationRepository) Delete(ctx context.Context, id uuid.UUID) er
 		}
 		return nil
 	})
+	if err != nil {
+		return err
+	}
+	emptyWAL(ctx, r.db)
+	return nil
 }
 
 // destinationSortColumns are the sortable columns of the destinations list.
@@ -609,4 +614,10 @@ func (r *gormDestinationRepository) List(ctx context.Context, opts ListOptions) 
 	}
 
 	return destinations, total, nil
+}
+
+// emptyWAL erases the secrets just wiped from the write-ahead log too. A
+// failure does not undo the deletion: db.CleanWAL tries again within minutes.
+func emptyWAL(ctx context.Context, gdb *gorm.DB) {
+	_ = db.EmptyWAL(context.WithoutCancel(ctx), gdb)
 }

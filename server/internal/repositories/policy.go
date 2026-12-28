@@ -137,7 +137,7 @@ func (r *gormPolicyRepository) Update(ctx context.Context, policy *db.Policy) er
 // fires on a hard delete, and nothing reads the rows of a deleted policy.
 // Returns ErrNotFound if no live record exists.
 func (r *gormPolicyRepository) Delete(ctx context.Context, id uuid.UUID) error {
-	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		result := tx.Model(&db.Policy{}).
 			Where("id = ?", id).
 			Update("repo_password", "")
@@ -152,6 +152,11 @@ func (r *gormPolicyRepository) Delete(ctx context.Context, id uuid.UUID) error {
 		}
 		return nil
 	})
+	if err != nil {
+		return err
+	}
+	emptyWAL(ctx, r.db)
+	return nil
 }
 
 // policySortColumns are the sortable columns of the policies list (issue

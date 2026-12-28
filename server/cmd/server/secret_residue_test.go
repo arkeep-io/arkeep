@@ -51,6 +51,10 @@ func TestVacuumSecretResidue(t *testing.T) {
 	}
 	inFile := func() bool {
 		t.Helper()
+		// Into the database file, as on a server without a write-ahead log.
+		if err := db.EmptyWAL(ctx, gormDB); err != nil {
+			t.Fatalf("EmptyWAL: %v", err)
+		}
 		b, err := os.ReadFile(path)
 		if err != nil {
 			t.Fatalf("read database file: %v", err)
@@ -64,7 +68,7 @@ func TestVacuumSecretResidue(t *testing.T) {
 	if err := vacuumSecretResidue(ctx, gormDB, settingsRepo, zap.NewNop()); err != nil {
 		t.Fatalf("vacuumSecretResidue: %v", err)
 	}
-	if inFile() {
+	if b, err := os.ReadFile(path); err != nil || bytes.Contains(b, []byte(residue[:60])) || inFile() {
 		t.Error("wiped secret still present in the database file after the vacuum")
 	}
 	if _, err := settingsRepo.Get(ctx, secretResidueVacuumSettingKey); err != nil {

@@ -611,9 +611,13 @@ watch(
 )
 
 // Clear errors when the type changes: they belong to the previous type's fields.
-watch(selectedType, () => {
+watch(selectedType, (type, previous) => {
     setErrors({})
     submitError.value = null
+    // Cloning a local destination as SFTP, to reach the same directory from
+    // other machines (or the reverse), keeps its path.
+    if (isClone.value && previous === 'local' && type === 'sftp' && !sftpPath.value) sftpPath.value = localPath.value
+    if (isClone.value && previous === 'sftp' && type === 'local' && !localPath.value) localPath.value = sftpPath.value
 })
 
 // Clear import error when toggle is turned off

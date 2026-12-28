@@ -80,13 +80,16 @@ func TestDelete_LeavesNoSecretInDatabaseFile(t *testing.T) {
 	if err != nil {
 		t.Fatalf("sql.DB: %v", err)
 	}
-	if err := sqlDB.Close(); err != nil {
-		t.Fatalf("close: %v", err)
-	}
+	t.Cleanup(func() { _ = sqlDB.Close() })
 
+	// While the server runs, not only once it closed the database: the
+	// write-ahead log must not keep them either.
 	file, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatalf("read database file: %v", err)
+	}
+	if wal, err := os.ReadFile(path + "-wal"); err == nil {
+		file = append(file, wal...)
 	}
 	for name, c := range map[string]string{"credentials": stored.Credentials, "maintenance credentials": stored.MaintenanceCredentials, "repo password": stored.RepoPassword, "policy repo password": policyCipher} {
 		// Any 40-character run of the ciphertext is enough to find it.

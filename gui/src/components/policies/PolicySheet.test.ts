@@ -99,6 +99,41 @@ describe('PolicySheet', () => {
     expect(JSON.parse(body!.sources as string)).toEqual([{ type: 'directory', path: '/var/lib/data', label: '' }])
   })
 
+  describe('local destination of another machine', () => {
+    async function openWith(dest: Record<string, unknown>) {
+      vi.mocked(api).mockImplementation(async (url: string) => url.startsWith('/api/v1/destinations?')
+        ? { data: { items: [{ id: 'd1', name: 'Dest 1', type: 'local', enabled: true, ...dest }], total: 1 } }
+        : { data: {} })
+      const wrapper = await openCreate()
+      await wrapper.findAll('div.cursor-pointer').find((d) => d.text().includes('Dest 1'))!.trigger('click')
+      return wrapper
+    }
+    const warning = '[data-testid="local-elsewhere"]'
+
+    it('warns once the policy agent is not the one that maintains it', async () => {
+      const wrapper = await openWith({ retention_agent_id: 'nas', retention_agent_name: 'nas-01' })
+      expect(wrapper.find(warning).exists()).toBe(false)
+
+      wrapper.findComponent({ name: 'AsyncCombobox' }).vm.$emit('update:model-value', 'laptop')
+      await wrapper.vm.$nextTick()
+      expect(wrapper.find(warning).text()).toContain('nas-01')
+
+      wrapper.findComponent({ name: 'AsyncCombobox' }).vm.$emit('update:model-value', 'nas')
+      await wrapper.vm.$nextTick()
+      expect(wrapper.find(warning).exists()).toBe(false)
+    })
+
+    it.each([
+      ['a remote destination', { type: 'sftp', retention_agent_id: 'nas', retention_agent_name: 'nas-01' }],
+      ['a local one without a maintenance agent', { retention_agent_id: '', retention_agent_name: '' }],
+    ])('does not warn for %s', async (_, dest) => {
+      const wrapper = await openWith(dest)
+      wrapper.findComponent({ name: 'AsyncCombobox' }).vm.$emit('update:model-value', 'laptop')
+      await wrapper.vm.$nextTick()
+      expect(wrapper.find(warning).exists()).toBe(false)
+    })
+  })
+
   describe('exclude options', () => {
     // fillValid fills every required field of a new policy.
     async function fillValid(wrapper: Awaited<ReturnType<typeof openCreate>>) {

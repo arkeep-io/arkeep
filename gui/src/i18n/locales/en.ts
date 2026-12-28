@@ -896,6 +896,8 @@ const en = {
     },
     cronExpression: 'Cron Expression',
     destinations: 'Destinations',
+    localElsewhere:
+      'This local path was set up for {agent}. This policy\'s agent will write to the same path on its own machine, unless it is a network share mounted on both. To store backups on {agent}, use an SFTP or REST destination.',
     destinationsHelp: 'Select where to store backups. Use ↑↓ to set the priority order.',
     searchDestinations: 'Search destinations…',
     noMatchingDestinations: 'No destinations match your search.',

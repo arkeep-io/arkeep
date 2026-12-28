@@ -873,6 +873,8 @@ const zhCN: MessageSchema = {
     },
     cronExpression: 'Cron 表达式',
     destinations: '目标存储',
+    localElsewhere:
+      '此本地路径是为 {agent} 设置的。除非它是两台机器都挂载的网络共享，否则此策略的代理会写入其自身机器上的相同路径。要将备份存储到 {agent}，请使用 SFTP 或 REST 目标存储。',
     destinationsHelp: '选择备份的存储位置。使用 ↑↓ 调整优先级顺序。',
     searchDestinations: '搜索目标存储…',
     noMatchingDestinations: '没有匹配的目标存储。',

@@ -471,6 +471,7 @@ func run(ctx context.Context, cfg *config) error {
 	// ago, once a day.
 	housekeepingSvc := housekeeping.NewService(refreshTokenRepo, notificationRepo, logger)
 	background.Go(func() { housekeepingSvc.Start(ctx) })
+	background.Go(func() { db.CleanWAL(ctx, gormDB, logger) })
 
 	// --- Snapshot sync ---
 	// Lists each destination's repository through a connected agent and makes

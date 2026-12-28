@@ -1264,6 +1264,48 @@ func TestSQLitePragmasSurviveReconnect(t *testing.T) {
 	}
 }
 
+// TestSQLiteJournal checks how a SQLite database is journaled (issue #578):
+// with a write-ahead log by default, since the rollback journal costs hundreds
+// of milliseconds per write on a NAS, and as the DSN says when it says so.
+func TestSQLiteJournal(t *testing.T) {
+	tests := []struct {
+		name        string
+		dsn         func(dir string) string
+		journal     string
+		synchronous int // 1 NORMAL, 2 FULL
+	}{
+		{"default", func(d string) string { return d + "/a.db" }, "wal", 1},
+		{"DSN with other parameters", func(d string) string { return "file:" + d + "/a.db?_pragma=busy_timeout(100)" }, "wal", 1},
+		{"journal set in the DSN", func(d string) string { return d + "/a.db?_pragma=journal_mode(DELETE)" }, "delete", 2},
+		{"synchronous set in the DSN", func(d string) string { return d + "/a.db?_pragma=synchronous(FULL)&_pragma=journal_mode(WAL)" }, "wal", 2},
+		{"no write-ahead log available", func(string) string { return ":memory:" }, "memory", 2},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			gdb, err := New(Config{Driver: "sqlite", DSN: tt.dsn(t.TempDir()), Logger: zap.NewNop(), LogLevel: gormlogger.Silent})
+			if err != nil {
+				t.Fatalf("New: %v", err)
+			}
+			sqlDB, err := gdb.DB()
+			if err != nil {
+				t.Fatalf("sql.DB: %v", err)
+			}
+			t.Cleanup(func() { _ = sqlDB.Close() })
+			var journal string
+			var synchronous int
+			if err := sqlDB.QueryRow("PRAGMA journal_mode").Scan(&journal); err != nil {
+				t.Fatalf("PRAGMA journal_mode: %v", err)
+			}
+			if err := sqlDB.QueryRow("PRAGMA synchronous").Scan(&synchronous); err != nil {
+				t.Fatalf("PRAGMA synchronous: %v", err)
+			}
+			if journal != tt.journal || synchronous != tt.synchronous {
+				t.Errorf("journal_mode %s, synchronous %d; want %s, %d", journal, synchronous, tt.journal, tt.synchronous)
+			}
+		})
+	}
+}
+
 // openAt42 returns a database migrated up to 000042, before the notification
 // providers, with one delivery of an existing notification and one orphan
 // delivery whose notification is gone, as a database that ran with foreign

@@ -361,6 +361,23 @@ describe('DestinationSheet', () => {
     })
   })
 
+  it('clones a local destination as SFTP with its path and retention', async () => {
+    const local = { ...s3Destination, name: 'NAS', type: 'local', config: JSON.stringify({ path: '/mnt/backup' }) } as Destination
+    const { wrapper } = await mountPage(DestinationSheet, {
+      props: { open: true, destination: null, cloneFrom: local },
+      stubs: { AsyncCombobox: true, Tooltip: true, TooltipTrigger: true, TooltipContent: true },
+    })
+    await selectType(wrapper, 'sftp')
+    expect((wrapper.find('#sftp-path').element as HTMLInputElement).value).toBe('/mnt/backup')
+
+    await wrapper.find('#sftp-host').setValue('nas.example.com')
+    await wrapper.find('#sftp-user').setValue('backup')
+    await wrapper.find('#sftp-password').setValue('secret')
+    await submitForm(wrapper)
+    expect(savedBody()).toMatchObject({ type: 'sftp', retention_daily: 7, retention_agent_id: 'a1' })
+    expect(JSON.parse(String(savedBody()?.config))).toMatchObject({ host: 'nas.example.com', path: '/mnt/backup' })
+  })
+
   it('updates a destination keeping the stored credentials when left blank', async () => {
     const wrapper = await openSheet(s3Destination)
     await wrapper.find('#dest-name').setValue('Offsite 2')

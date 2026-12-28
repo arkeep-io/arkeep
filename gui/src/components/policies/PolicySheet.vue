@@ -514,6 +514,14 @@ function destByIdName(id: string): string {
   return availableDestinations.value.find(d => d.id === id)?.name ?? id
 }
 
+// A local destination is a path on the disk of whichever agent runs the backup:
+// one set up for another agent sends this policy's backups to that path on its
+// own machine. Only a warning, since the path can be a share mounted on both.
+function isLocalElsewhere(dest: Destination): boolean {
+  return dest.type === 'local' && isDestSelected(dest.id)
+    && !!agentValue.value && !!dest.retention_agent_id && dest.retention_agent_id !== agentValue.value
+}
+
 // The "use the destination's password" option is only offered when every
 // selected destination is known to have one on file — if the destinations
 // disagree with each other, the server rejects the request with a clear
@@ -1286,6 +1294,10 @@ function onOpenChange(value: boolean) {
                        retention configuration with them, informational only. -->
                   <p v-if="dest.policy_count > 0" class="text-xs text-muted-foreground mt-0.5">
                     {{ t('policySheet.alreadyUsedBy', dest.policy_count, { named: { n: dest.policy_count } }) }}
+                  </p>
+                  <p v-if="isLocalElsewhere(dest)" data-testid="local-elsewhere"
+                    class="text-xs text-amber-700 dark:text-amber-400 mt-1">
+                    {{ t('policySheet.localElsewhere', { agent: dest.retention_agent_name }) }}
                   </p>
                 </div>
               </div>
