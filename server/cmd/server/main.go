@@ -39,6 +39,7 @@ import (
 	"github.com/arkeep-io/arkeep/server/internal/retentionscheduler"
 	"github.com/arkeep-io/arkeep/server/internal/scheduler"
 	"github.com/arkeep-io/arkeep/server/internal/snapshotsync"
+	"github.com/arkeep-io/arkeep/server/internal/staleness"
 	"github.com/arkeep-io/arkeep/server/internal/telemetry"
 	"github.com/arkeep-io/arkeep/server/internal/websocket"
 )
@@ -166,7 +167,7 @@ func run(ctx context.Context, cfg *config) error {
 		return fmt.Errorf("invalid --trusted-proxies / ARKEEP_TRUSTED_PROXIES: %w", err)
 	}
 	if cfg.metricsToken == "" {
-		logger.Warn("/metrics is public: set ARKEEP_METRICS_TOKEN to require a bearer token, or block it at the reverse proxy")
+		logger.Warn("/metrics is public and leaves out the per-policy and per-destination metrics: set ARKEEP_METRICS_TOKEN to require a bearer token and include them, or block it at the reverse proxy")
 	}
 
 	// Password reset links are only ever built from the configured base URL,
@@ -291,6 +292,13 @@ func run(ctx context.Context, cfg *config) error {
 	// Go runtime and process metrics (from default collectors) are included automatically.
 	m := metrics.New(prometheus.DefaultRegisterer)
 	metrics.RegisterAgentsGauge(prometheus.DefaultRegisterer, agentMgr.ConnectedAgentsCount)
+	// The per-policy and per-destination gauges carry names and query the
+	// database on every scrape, so they are never exposed without a token.
+	if cfg.metricsToken != "" {
+		if err := metrics.RegisterStateCollector(prometheus.DefaultRegisterer, repositories.NewMetricsRepository(gormDB), logger); err != nil {
+			return fmt.Errorf("failed to register per-policy metrics: %w", err)
+		}
+	}
 
 	// --- Recover jobs orphaned by a server restart ---
 	// A job that was running when the process stopped has no stream teardown to
@@ -350,7 +358,7 @@ func run(ctx context.Context, cfg *config) error {
 	// --- Retention scheduler ---
 	// Runs each destination's retention sweep on its own independent
 	// schedule, fully detached from backup jobs (issue #130).
-	retentionSched, err := retentionscheduler.New(destinationRepo, jobRepo, agentMgr, logger)
+	retentionSched, err := retentionscheduler.New(destinationRepo, jobRepo, agentRepo, agentMgr, logger)
 	if err != nil {
 		return fmt.Errorf("failed to create retention scheduler: %w", err)
 	}
@@ -421,9 +429,13 @@ func run(ctx context.Context, cfg *config) error {
 
 	// --- Healthchecks pinger ---
 	// Pings each policy's Healthchecks.io check on backup start, success and
-	// failure (issue #294). Policies without a ping URL are skipped.
-	hcPinger := healthcheck.NewPinger(jobRepo, policyRepo, logger)
+	// failure (issue #294), and each destination's checks for its retention
+	// sweeps and integrity checks. Policies and destinations without a ping
+	// URL are skipped.
+	hcPinger := healthcheck.NewPinger(jobRepo, policyRepo, destinationRepo, logger)
 	sched.SetPinger(hcPinger)
+	retentionSched.SetPinger(hcPinger)
+	checkSched.SetPinger(hcPinger)
 
 	// The queue reports a job that timed out waiting like any failed backup.
 	destQueue.SetNotificationService(notifService)
@@ -459,6 +471,7 @@ func run(ctx context.Context, cfg *config) error {
 	// ago, once a day.
 	housekeepingSvc := housekeeping.NewService(refreshTokenRepo, notificationRepo, logger)
 	background.Go(func() { housekeepingSvc.Start(ctx) })
+	background.Go(func() { db.CleanWAL(ctx, gormDB, logger) })
 
 	// --- Snapshot sync ---
 	// Lists each destination's repository through a connected agent and makes
@@ -477,6 +490,14 @@ func run(ctx context.Context, cfg *config) error {
 	// stream actually closing.
 	agentWatchdogSvc := agentwatchdog.NewService(agentRepo, jobRepo, agentMgr, notifService, wsHub, logger)
 	background.Go(func() { agentWatchdogSvc.Start(ctx) })
+
+	// --- Staleness alerts ---
+	// Notifies the admins once when a policy has had no successful backup, or
+	// a destination no successful retention sweep or integrity check, for
+	// longer than its staleness limit, and once when that ends: the case of
+	// jobs that never run, so never fail.
+	stalenessSvc := staleness.NewService(policyRepo, destinationRepo, jobRepo, notifService, logger)
+	background.Go(func() { stalenessSvc.Start(ctx) })
 
 	// --- gRPC server ---
 	grpcSrv := grpcserver.New(

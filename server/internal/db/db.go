@@ -5,6 +5,7 @@
 package db
 
 import (
+	"context"
 	"database/sql"
 	"embed"
 	"errors"
@@ -107,7 +108,15 @@ func New(cfg Config) (*gorm.DB, error) {
 		// Open the connection manually via database/sql using the modernc driver
 		// (registered as "sqlite"), then hand the existing *sql.DB to GORM so it
 		// does not try to open a second connection with go-sqlite3.
-		sqlDB, err = sql.Open("sqlite", withSQLitePragmas(cfg.DSN))
+		dsn := withSQLitePragmas(cfg.DSN)
+		if walDSN := withSQLiteWAL(dsn); walDSN != dsn {
+			if err := probeSQLiteWAL(walDSN); err != nil {
+				cfg.Logger.Warn("SQLite write-ahead log not available for this database, using the slower rollback journal", zap.Error(err))
+			} else {
+				dsn = walDSN
+			}
+		}
+		sqlDB, err = sql.Open("sqlite", dsn)
 		if err != nil {
 			return nil, fmt.Errorf("db: failed to open sqlite: %w", err)
 		}
@@ -158,13 +167,85 @@ func New(cfg Config) (*gorm.DB, error) {
 //     it ON DELETE CASCADE is ignored and deletes leave orphan rows.
 //   - secure_delete: overwrite freed content with zeros, so a value removed by
 //     an UPDATE or DELETE, such as the credentials wiped when a destination is
-//     deleted (issue #289), does not stay readable in the database file.
+//     deleted (issue #289), does not stay readable in the database file. See
+//     EmptyWAL for the write-ahead log.
 func withSQLitePragmas(dsn string) string {
 	sep := "?"
 	if strings.Contains(dsn, "?") {
 		sep = "&"
 	}
 	return dsn + sep + "_pragma=foreign_keys(1)&_pragma=secure_delete(1)"
+}
+
+// withSQLiteWAL adds to dsn the write-ahead log and the synchronous mode SQLite
+// recommends with it, unless dsn sets either itself. The default rollback
+// journal syncs the disk several times per write, which took hundreds of
+// milliseconds on a NAS and made the claim of a backup's destinations time out
+// (issue #578).
+//
+// With synchronous=NORMAL a power cut can lose the last writes, never corrupt
+// the database; a crash of the server alone loses nothing.
+func withSQLiteWAL(dsn string) string {
+	if _, params, _ := strings.Cut(strings.ToLower(dsn), "?"); strings.Contains(params, "journal_mode") || strings.Contains(params, "synchronous") {
+		return dsn
+	}
+	return dsn + "&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)"
+}
+
+// walCleanInterval is how often CleanWAL empties the write-ahead log.
+const walCleanInterval = 5 * time.Minute
+
+// EmptyWAL moves the write-ahead log of a SQLite database into the database
+// file and empties it. secure_delete does not reach the log: until then it
+// still holds the values an UPDATE or DELETE removed, such as the credentials
+// of a deleted destination (issue #289). It does nothing on PostgreSQL and on
+// a SQLite database without a write-ahead log.
+func EmptyWAL(ctx context.Context, database *gorm.DB) error {
+	if database.Name() != "sqlite" {
+		return nil
+	}
+	if err := database.WithContext(ctx).Exec("PRAGMA wal_checkpoint(TRUNCATE)").Error; err != nil {
+		return fmt.Errorf("db: failed to empty the write-ahead log: %w", err)
+	}
+	return nil
+}
+
+// CleanWAL runs EmptyWAL every walCleanInterval until ctx is cancelled, so that
+// a replaced secret does not stay in the log until the server stops.
+func CleanWAL(ctx context.Context, database *gorm.DB, logger *zap.Logger) {
+	if database.Name() != "sqlite" {
+		return
+	}
+	ticker := time.NewTicker(walCleanInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			if err := EmptyWAL(ctx, database); err != nil && ctx.Err() == nil {
+				logger.Warn("write-ahead log not emptied, retrying later", zap.Error(err))
+			}
+		}
+	}
+}
+
+// probeSQLiteWAL reports why the database at dsn cannot use a write-ahead log:
+// it needs shared memory, which some network file systems do not provide.
+func probeSQLiteWAL(dsn string) error {
+	probe, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = probe.Close() }()
+	var mode string
+	if err := probe.QueryRow("PRAGMA journal_mode").Scan(&mode); err != nil {
+		return err
+	}
+	if mode != "wal" {
+		return fmt.Errorf("journal mode is %q", mode)
+	}
+	return nil
 }
 
 // runMigrations applies all pending up-migrations from the embedded SQL files.

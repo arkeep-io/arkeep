@@ -97,7 +97,8 @@ type APIToken struct {
 	// Hint is the start of the raw token ("ark_" and a few characters), kept
 	// so a user can tell their tokens apart. It is not enough to guess one.
 	Hint string `gorm:"not null"`
-	// Scope is "read", the only scope so far.
+	// Scope is "read", "operate" or "write" (ADR 0030): what the token may
+	// do, capped at each request by its owner's role.
 	Scope      string `gorm:"not null;default:'read'"`
 	ExpiresAt  *time.Time
 	LastUsedAt *time.Time
@@ -219,6 +220,11 @@ type Agent struct {
 	// it handles repair jobs (ADR 0026). The server refuses a repair on a
 	// maintenance agent without it, such as an agent older than repairs.
 	RepairAvailable bool `gorm:"not null;default:false"`
+	// RepositoryRetentionAvailable is true when the agent reported
+	// AgentCapabilities.repository_retention: it runs the repository-wide
+	// retention pass and its preview (issue #559). The server refuses the
+	// repository retention scope on a maintenance agent without it.
+	RepositoryRetentionAvailable bool `gorm:"not null;default:false"`
 	// CertFingerprint is the hex SHA-256 of the mTLS client certificate the
 	// agent is bound to; nil until its first registration with one. Read-only
 	// for GORM so that Save on a stale copy can never undo a binding: it is
@@ -240,6 +246,14 @@ type Destination struct {
 	Credentials EncryptedString `gorm:"type:text"`              // JSON, encrypted
 	Config      string          `gorm:"type:text;default:'{}'"` // JSON, not sensitive
 	Enabled     bool            `gorm:"not null;default:true"`
+	// MaintenanceCredentials is an optional second credential set (JSON,
+	// encrypted), the one allowed to delete from the repository (ADR 0031).
+	// When it is set, only the jobs of the maintenance agent (RetentionAgentID:
+	// retention sweeps, integrity checks, repairs) receive it, and backups
+	// keep Credentials, which can then be credentials without delete rights.
+	// Empty means every job uses Credentials, as before. Accepted for s3 and
+	// rest destinations only; see destutil.ForRole.
+	MaintenanceCredentials EncryptedString `gorm:"type:text"`
 	// RepoSizeBytes is the real deduplicated on-disk size of this destination's
 	// restic repository (from `restic stats --mode raw-data`), refreshed after
 	// each backup. Zero until the first backup or import completes.
@@ -292,6 +306,16 @@ type Destination struct {
 	// configuration to inherit unambiguously. Cleared the first time an admin
 	// explicitly saves retention config for this destination.
 	RetentionNeedsReview bool `gorm:"not null;default:false"`
+	// RetentionScope is which snapshots a sweep may forget (issue #559):
+	// retention.ScopePolicies (the attached policies' own, one policy tag at
+	// a time) or retention.ScopeRepository (then also every other snapshot of
+	// the repository, in one more forget pass grouped by RetentionGroupBy and
+	// narrowed by RetentionHosts and RetentionTags, JSON arrays). Written only
+	// through the retention scope endpoint, which needs a confirmation.
+	RetentionScope   string `gorm:"not null;default:'policies'"`
+	RetentionGroupBy string `gorm:"not null;default:'host,paths,tags'"`
+	RetentionHosts   string `gorm:"type:text;not null;default:'[]'"`
+	RetentionTags    string `gorm:"type:text;not null;default:'[]'"`
 
 	// Integrity check (restic check) — run on its own schedule by
 	// RetentionAgentID, which acts as the destination's maintenance agent for
@@ -305,6 +329,23 @@ type Destination struct {
 	LastCheckAt     *time.Time
 	LastCheckStatus string     `gorm:"not null;default:''"`
 	LastCheckJobID  *uuid.UUID `gorm:"type:text"`
+
+	// Staleness alerts for the maintenance runs, as Policy.StaleAfterHours
+	// is for backups: the admins are told when retention (or the integrity
+	// check) has not succeeded for this many hours. StaleOff turns it off and
+	// StaleAuto derives the limit from RetentionSchedule (CheckSchedule).
+	// *StaleSince are written only by DestinationRepository.SetStaleSince.
+	RetentionStaleAfterHours  int        `gorm:"not null"`
+	RetentionStaleSince       *time.Time `gorm:"->"`
+	RetentionStaleWatchedFrom *time.Time // see Policy.StaleWatchedFrom
+	CheckStaleAfterHours      int        `gorm:"not null"`
+	CheckStaleSince           *time.Time `gorm:"->"`
+	CheckStaleWatchedFrom     *time.Time // see Policy.StaleWatchedFrom
+	// Optional Healthchecks.io ping URLs: retention and check jobs ping them
+	// on start, success and failure (see internal/healthcheck), as backups
+	// ping Policy.HealthcheckURL. Empty disables the pings.
+	RetentionHealthcheckURL string `gorm:"type:text;not null;default:''"`
+	CheckHealthcheckURL     string `gorm:"type:text;not null;default:''"`
 
 	// Maintenance mode (ADR 0026). While it is active no job can claim the
 	// destination (TryAcquireBusyAll), so scheduled work waits in the queue
@@ -367,6 +408,17 @@ type Policy struct {
 	HookPreBackup   string          `gorm:"type:text;default:''"`   // shell command, optional
 	HookPostBackup  string          `gorm:"type:text;default:''"`   // shell command, optional
 	ExcludePatterns string          `gorm:"type:text;default:'[]'"` // JSON array of --exclude patterns
+	// ExcludeCaches skips directories tagged with a CACHEDIR.TAG file
+	// (restic --exclude-caches).
+	ExcludeCaches bool `gorm:"not null"`
+	// ExcludeIfPresent is a JSON array of "filename[:header]" entries, each
+	// passed as restic --exclude-if-present: a directory holding such a file
+	// is skipped.
+	ExcludeIfPresent string `gorm:"type:text;not null;default:'[]'"`
+	// OneFileSystem keeps the backup on the file systems its sources are on
+	// (restic --one-file-system). restic does not support it on Windows, where
+	// the agent leaves it out.
+	OneFileSystem bool `gorm:"not null"`
 	// ResumeInterrupted enables automatic resume of a backup whose agent
 	// disconnected mid-run. New policies default to true — restic reuses the
 	// packs already uploaded, so resuming only transfers what is missing.
@@ -385,9 +437,45 @@ type Policy struct {
 	// it on start, success and failure (see internal/healthcheck). Empty
 	// disables the pings.
 	HealthcheckURL string `gorm:"type:text;not null;default:''"`
-	LastRunAt      *time.Time
-	NextRunAt      *time.Time
+	// LimitUploadKiB and LimitDownloadKiB cap the transfer rates of the
+	// policy's backups in KiB/s (restic --limit-upload and --limit-download).
+	// 0 keeps the agent's own default limit, if it has one.
+	LimitUploadKiB   int `gorm:"column:limit_upload_kib;not null;default:0"`
+	LimitDownloadKiB int `gorm:"column:limit_download_kib;not null;default:0"`
+	// StaleAfterHours is the staleness alert (see internal/staleness): the
+	// admins are told when the policy has had no successful backup for this
+	// many hours. StaleOff turns it off and StaleAuto derives the limit from
+	// the schedule. No `default` tag, as for ResumeInterrupted: an explicit 0
+	// must not be replaced by a default on insert.
+	StaleAfterHours int `gorm:"not null"`
+	// StaleSince is when the breach of StaleAfterHours was reported, nil while
+	// there is none. Read-only for GORM so that Save on a stale copy can never
+	// set or clear it: it is written only by PolicyRepository.SetStaleSince.
+	StaleSince *time.Time `gorm:"->"`
+	// StaleWatchedFrom is when the alert last (re)started counting: set when
+	// the policy is enabled, or its schedule or limit changes, so that the time
+	// before is not held against it. Nil counts from CreatedAt.
+	StaleWatchedFrom *time.Time
+	LastRunAt        *time.Time
+	NextRunAt        *time.Time
 }
+
+// Special values of the staleness alert limits (Policy.StaleAfterHours,
+// Destination.RetentionStaleAfterHours and CheckStaleAfterHours); any
+// positive value is the limit in hours.
+const (
+	StaleOff  = 0  // no staleness alert
+	StaleAuto = -1 // derive the limit from the schedule
+	// StaleMaxHours bounds an explicit limit: one year.
+	StaleMaxHours = 8760
+)
+
+// Kinds of runs the staleness alerts watch (see internal/staleness).
+const (
+	StaleKindBackup    = "backup"
+	StaleKindRetention = "retention"
+	StaleKindCheck     = "check"
+)
 
 // Values of Policy.NotifyOnSuccess / Policy.NotifyOnFailure.
 const (
@@ -648,6 +736,11 @@ type AuditLog struct {
 	ResourceID   string    `gorm:"type:text;not null;default:''"`
 	Details      string    `gorm:"type:text;not null;default:'{}'"` // JSON
 	IPAddress    string    `gorm:"not null;default:''"`
+	// APITokenID and APITokenName identify the API token the request was
+	// made with (ADR 0030); nil and '' for a session. The name is the one the
+	// token had then, kept after the token is revoked.
+	APITokenID   *uuid.UUID `gorm:"type:text;index"`
+	APITokenName string     `gorm:"not null;default:''"`
 }
 
 // BeforeCreate generates a UUID v7 for new audit records (no UpdatedAt — append-only).

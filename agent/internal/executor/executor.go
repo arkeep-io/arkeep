@@ -36,6 +36,7 @@ import (
 	"github.com/arkeep-io/arkeep/agent/internal/restic"
 	proto "github.com/arkeep-io/arkeep/shared/proto"
 	"github.com/arkeep-io/arkeep/shared/repair"
+	"github.com/arkeep-io/arkeep/shared/retention"
 	"github.com/arkeep-io/arkeep/shared/validation"
 )
 
@@ -99,6 +100,16 @@ type backupPayload struct {
 	Tags            []string               `json:"tags"`
 	ExcludePatterns []string               `json:"exclude_patterns"`
 	CommandSources  []commandSourcePayload `json:"command_sources"`
+	// ExcludeCaches, ExcludeIfPresent and OneFileSystem are passed to restic
+	// as --exclude-caches, --exclude-if-present and --one-file-system.
+	ExcludeCaches    bool     `json:"exclude_caches,omitempty"`
+	ExcludeIfPresent []string `json:"exclude_if_present,omitempty"`
+	OneFileSystem    bool     `json:"one_file_system,omitempty"`
+	// LimitUploadKiB and LimitDownloadKiB are the policy's transfer rate
+	// limits in KiB/s. Each replaces the agent's default limit for this
+	// backup when set; 0 keeps the default.
+	LimitUploadKiB   int `json:"limit_upload_kib,omitempty"`
+	LimitDownloadKiB int `json:"limit_download_kib,omitempty"`
 }
 
 // retentionSweepPayload is the JSON payload for a standalone JOB_TYPE_FORGET
@@ -114,6 +125,10 @@ type retentionSweepPayload struct {
 	RepoPassword string             `json:"repo_password"`
 	Retention    retentionPayload   `json:"retention"`
 	Tags         []string           `json:"tags"`
+	// Repository is the repository-wide pass of a destination whose
+	// retention scope is the whole repository (issue #559), run after the
+	// per-tag passes. nil for the default scope.
+	Repository *retention.RepositorySweep `json:"repository,omitempty"`
 }
 
 // checkPayload is the JSON payload for a JOB_TYPE_VERIFY job (issue #307): a
@@ -774,6 +789,7 @@ func (e *Executor) executeBackup(ctx context.Context, job JobAssignment, sink Lo
 			Password:  payload.RepoPassword,
 			Env:       dest.Env,
 			MustExist: dest.RepoMustExist,
+			Limits:    restic.Limits{UploadKiB: payload.LimitUploadKiB, DownloadKiB: payload.LimitDownloadKiB},
 		}
 
 		onProgress := func(ev restic.ProgressEvent) error {
@@ -789,10 +805,13 @@ func (e *Executor) executeBackup(ctx context.Context, job JobAssignment, sink Lo
 
 		if len(sources) > 0 {
 			opts := restic.BackupOptions{
-				Sources:         sources,
-				Tags:            payload.Tags,
-				ExcludePatterns: translateExcludePatterns(payload.ExcludePatterns, e.dockerHostRoot),
-				Host:            e.hostname,
+				Sources:          sources,
+				Tags:             payload.Tags,
+				ExcludePatterns:  translateExcludePatterns(payload.ExcludePatterns, e.dockerHostRoot),
+				ExcludeCaches:    payload.ExcludeCaches,
+				ExcludeIfPresent: payload.ExcludeIfPresent,
+				OneFileSystem:    payload.OneFileSystem,
+				Host:             e.hostname,
 			}
 
 			result, err := e.wrapper.Backup(ctx, d, opts, onProgress)
@@ -1008,7 +1027,7 @@ func (e *Executor) executeRetention(ctx context.Context, job JobAssignment, sink
 		Password: payload.RepoPassword,
 		Env:      payload.Destination.Env,
 	}
-	retention := restic.RetentionPolicy{
+	keep := restic.RetentionPolicy{
 		Last:    payload.Retention.Last,
 		Hourly:  payload.Retention.Hourly,
 		Daily:   payload.Retention.Daily,
@@ -1023,7 +1042,7 @@ func (e *Executor) executeRetention(ctx context.Context, job JobAssignment, sink
 			break
 		}
 		tagStartedAt := time.Now().UTC()
-		if err := e.wrapper.Forget(ctx, d, retention, []string{tag}); err != nil {
+		if err := e.wrapper.Forget(ctx, d, keep, []string{tag}); err != nil {
 			errMsg := fmt.Sprintf("retention sweep for tag %q on destination %s failed: %v", tag, payload.Destination.DestinationID, err)
 			log("error", errMsg)
 			reporter.ReportRetentionTagResult(job.JobID, payload.Destination.DestinationID, tag, "failed", tagStartedAt, err.Error())
@@ -1032,6 +1051,22 @@ func (e *Executor) executeRetention(ctx context.Context, job JobAssignment, sink
 		}
 		log("info", fmt.Sprintf("retention sweep for tag %q on destination %s completed", tag, payload.Destination.DestinationID))
 		reporter.ReportRetentionTagResult(job.JobID, payload.Destination.DestinationID, tag, "succeeded", tagStartedAt, "")
+	}
+
+	// The repository-wide pass runs last, after every policy's own pool was
+	// swept with the same keep rules, and reports under its own label.
+	if sweep := payload.Repository; sweep != nil && ctx.Err() == nil {
+		label := sweep.Label()
+		passStartedAt := time.Now().UTC()
+		log("info", fmt.Sprintf("repository-wide retention pass started on destination %s (%s)", payload.Destination.DestinationID, sweep.Describe()))
+		if err := e.wrapper.ForgetRepository(ctx, d, keep, *sweep); err != nil {
+			log("error", fmt.Sprintf("repository-wide retention pass on destination %s failed: %v", payload.Destination.DestinationID, err))
+			reporter.ReportRetentionTagResult(job.JobID, payload.Destination.DestinationID, label, "failed", passStartedAt, err.Error())
+			sweepFailed = true
+		} else {
+			log("info", fmt.Sprintf("repository-wide retention pass on destination %s completed", payload.Destination.DestinationID))
+			reporter.ReportRetentionTagResult(job.JobID, payload.Destination.DestinationID, label, "succeeded", passStartedAt, "")
+		}
 	}
 
 	// Capture the repository's real deduplicated size now that this sweep has

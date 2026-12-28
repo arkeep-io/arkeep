@@ -156,3 +156,54 @@ func TestConnectedAgents_ReturnsSnapshot(t *testing.T) {
 		t.Errorf("mutating the snapshot changed registry count to %d, want 2", got)
 	}
 }
+
+// TestDeregisterStale_ClosesStream: the watchdog's removal must end the
+// stream it removes, or the agent keeps a stream nothing is dispatched to
+// while its heartbeats show it online.
+func TestDeregisterStale_ClosesStream(t *testing.T) {
+	mgr := newTestManager()
+	closed := false
+	mgr.RegisterStream("agent-1", "host1", false, &mockStream{}, func() { closed = true })
+
+	if !mgr.DeregisterStale("agent-1", time.Now().Add(time.Second)) {
+		t.Fatal("DeregisterStale returned false for a connection older than the sweep")
+	}
+	if !closed {
+		t.Error("the stale connection's stream was not closed")
+	}
+}
+
+// TestDeregisterStale_KeepsNewerStreamOpen: a connection made after the sweep
+// started is left alone, stream included.
+func TestDeregisterStale_KeepsNewerStreamOpen(t *testing.T) {
+	mgr := newTestManager()
+	closed := false
+	before := time.Now().Add(-time.Second)
+	mgr.RegisterStream("agent-1", "host1", false, &mockStream{}, func() { closed = true })
+
+	if mgr.DeregisterStale("agent-1", before) {
+		t.Fatal("DeregisterStale removed a connection made after the sweep started")
+	}
+	if closed {
+		t.Error("the live connection's stream was closed")
+	}
+}
+
+// TestRegisterStream_ClosesReplacedStream: a newer connection from the same
+// agent ends the stream of the one it replaces, and only that one.
+func TestRegisterStream_ClosesReplacedStream(t *testing.T) {
+	mgr := newTestManager()
+	oldClosed, newClosed := false, false
+	mgr.RegisterStream("agent-1", "host1", false, &mockStream{}, func() { oldClosed = true })
+	mgr.RegisterStream("agent-1", "host1", false, &mockStream{}, func() { newClosed = true })
+
+	if !oldClosed {
+		t.Error("the replaced connection's stream was not closed")
+	}
+	if newClosed {
+		t.Error("the new connection's stream was closed")
+	}
+	if !mgr.IsConnected("agent-1") {
+		t.Error("the new connection is not registered")
+	}
+}

@@ -80,6 +80,10 @@ type Destination struct {
 	// emptied bucket — fails with ErrRepositoryNotFound instead of being
 	// replaced by an empty one.
 	MustExist bool
+	// Limits caps restic's transfer rates for this run (--limit-upload and
+	// --limit-download). A direction left at 0 takes the agent default, see
+	// Wrapper.SetDefaultLimits.
+	Limits Limits
 }
 
 // ErrRepositoryNotFound is returned when a repository that must exist is
@@ -144,6 +148,15 @@ type BackupOptions struct {
 	Tags []string
 	// ExcludePatterns are passed to restic as --exclude flags.
 	ExcludePatterns []string
+	// ExcludeCaches skips directories tagged with a CACHEDIR.TAG file
+	// (--exclude-caches).
+	ExcludeCaches bool
+	// ExcludeIfPresent entries ("filename[:header]") are passed to restic as
+	// --exclude-if-present flags: a directory holding such a file is skipped.
+	ExcludeIfPresent []string
+	// OneFileSystem keeps the backup on the file systems of its sources
+	// (--one-file-system). Ignored on Windows, where restic refuses it.
+	OneFileSystem bool
 	// Host is recorded as the snapshot's hostname (--host). Set so a Dockerized
 	// agent does not stamp its container ID, which changes on every recreate.
 	// Empty leaves restic's default (os.Hostname).
@@ -301,6 +314,10 @@ type Wrapper struct {
 	// restic's own default. Applied in buildCmd.
 	cacheDir string
 
+	// defaultLimits are the agent-wide transfer rate limits, see
+	// SetDefaultLimits. Applied in buildCmd.
+	defaultLimits Limits
+
 	// knownHostsDir is a private (0700) directory, created on first use, that
 	// holds the known_hosts files of SFTP destinations with a pinned host key.
 	knownHostsOnce sync.Once
@@ -372,6 +389,18 @@ func buildBackupArgs(opts BackupOptions, goos string) []string {
 	for _, ex := range opts.ExcludePatterns {
 		args = append(args, "--exclude", ex)
 	}
+	if opts.ExcludeCaches {
+		args = append(args, "--exclude-caches")
+	}
+	for _, name := range opts.ExcludeIfPresent {
+		args = append(args, "--exclude-if-present", name)
+	}
+	// restic fails the whole backup with --one-file-system on Windows, so the
+	// option is left out there (Backup logs it) rather than breaking every run
+	// of a policy shared by Linux and Windows agents.
+	if opts.OneFileSystem && goos != "windows" {
+		args = append(args, "--one-file-system")
+	}
 	if opts.Host != "" {
 		args = append(args, "--host", opts.Host)
 	}
@@ -394,6 +423,9 @@ func (w *Wrapper) Backup(ctx context.Context, dest Destination, opts BackupOptio
 		return nil, err
 	}
 
+	if opts.OneFileSystem && runtime.GOOS == "windows" {
+		w.logger.Warn("one-file-system is not supported by restic on Windows, backing up without it")
+	}
 	args := buildBackupArgs(opts, runtime.GOOS)
 
 	var result BackupResult
@@ -553,6 +585,11 @@ func buildForgetArgs(policy RetentionPolicy, tags []string) ([]string, error) {
 	for _, tag := range tags {
 		args = append(args, "--tag", tag)
 	}
+	return appendKeepArgs(args, policy), nil
+}
+
+// appendKeepArgs appends the --keep-* flags of the policy's non-zero rules.
+func appendKeepArgs(args []string, policy RetentionPolicy) []string {
 	if policy.Last > 0 {
 		args = append(args, "--keep-last", fmt.Sprintf("%d", policy.Last))
 	}
@@ -571,7 +608,7 @@ func buildForgetArgs(policy RetentionPolicy, tags []string) ([]string, error) {
 	if policy.Yearly > 0 {
 		args = append(args, "--keep-yearly", fmt.Sprintf("%d", policy.Yearly))
 	}
-	return args, nil
+	return args
 }
 
 // Check modes: how much of the repository restic check reads.
@@ -1515,11 +1552,38 @@ func killAndWait(cmd *exec.Cmd) {
 	_ = cmd.Wait()
 }
 
+// rcloneProgramOption returns the value of restic's "-o" flag that sets
+// rclone.program to bin. restic parses it twice, so it is encoded twice:
+//   - the option value is split like a shell command line, where whitespace
+//     and backslashes outside quotes are separators: an unquoted
+//     C:\ProgramData\Arkeep\bin\rclone.exe becomes the program "C:". The path
+//     is therefore quoted, with single quotes if it contains a double quote.
+//   - the flag itself is a comma-separated list read as CSV, which rejects a
+//     quote inside an unquoted field. The whole option is therefore one quoted
+//     CSV field, with the quotes in it doubled.
+func rcloneProgramOption(bin string) string {
+	quote := `"`
+	if strings.Contains(bin, `"`) {
+		quote = "'"
+	}
+	option := "rclone.program=" + quote + bin + quote
+	return `"` + strings.ReplaceAll(option, `"`, `""`) + `"`
+}
+
 // buildCmd constructs the exec.Cmd for a restic invocation.
 // It sets RESTIC_REPOSITORY, RESTIC_PASSWORD, and any backend-specific
 // environment variables from dest.Env. For rclone destinations it also
 // points restic at the embedded rclone binary via the "rclone.program" option.
+// The transfer rate limits of dest (see limitsFor) are passed as restic's
+// global --limit-upload and --limit-download flags.
 func (w *Wrapper) buildCmd(ctx context.Context, dest Destination, args []string) *exec.Cmd {
+	// Global flags go before the subcommand. Every restic command accepts
+	// them, so they apply to backups, restores, checks, prunes and the rest
+	// alike, whatever the backend.
+	if limits := w.limitsFor(dest).args(); len(limits) > 0 {
+		args = append(limits, args...)
+	}
+
 	// For rclone-backed destinations, tell restic where the embedded rclone
 	// binary lives. restic does NOT read any RCLONE_BINARY env var: the only
 	// way to override the rclone path is the rclone backend's "program" option,
@@ -1528,7 +1592,7 @@ func (w *Wrapper) buildCmd(ctx context.Context, dest Destination, args []string)
 	// SFTP destinations are also routed through rclone, so key off the repo URL
 	// prefix rather than the destination type.
 	if strings.HasPrefix(dest.RepoURL, "rclone:") {
-		args = append([]string{"-o", "rclone.program=" + w.rcloneBin}, args...)
+		args = append([]string{"-o", rcloneProgramOption(w.rcloneBin)}, args...)
 	}
 
 	cmd := exec.CommandContext(ctx, w.resticBin, args...)

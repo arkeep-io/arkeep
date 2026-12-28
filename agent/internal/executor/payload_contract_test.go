@@ -58,3 +58,26 @@ func TestRepairPayloadContract(t *testing.T) {
 		t.Errorf("the golden repair parameters do not validate: %v", err)
 	}
 }
+
+// TestRetentionPayloadContract decodes the golden retention sweep payload the
+// server test pins (shared/testdata/contract/retention.json), refusing fields
+// the agent would ignore: an agent that dropped "repository" would skip the
+// repository-wide pass and report success.
+func TestRetentionPayloadContract(t *testing.T) {
+	raw, err := os.ReadFile("../../../shared/testdata/contract/retention.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	var p retentionSweepPayload
+	if err := dec.Decode(&p); err != nil {
+		t.Fatalf("agent cannot decode the server retention payload: %v", err)
+	}
+	if p.RepoPassword == "" || p.Destination.RepoURL == "" || len(p.Tags) == 0 || p.Retention.Daily == 0 {
+		t.Errorf("payload not decoded: %+v", p)
+	}
+	if p.Repository == nil || p.Repository.Validate() != nil || len(p.Repository.Hosts) == 0 || len(p.Repository.Tags) == 0 {
+		t.Errorf("repository pass = %+v, want a valid one with filters", p.Repository)
+	}
+}

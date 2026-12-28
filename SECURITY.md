@@ -100,6 +100,41 @@ rotate WAL archives and backups according to your own policy.
 If a destination's credentials may have been exposed, rotate them at the storage
 provider; deleting the destination in Arkeep does not invalidate them.
 
+### Delete rights on destinations
+
+Every agent that backs up to a destination receives that destination's credentials. If
+they can delete, an attacker (ransomware, typically) who takes over any one of those
+hosts can delete every snapshot in the repository.
+
+An s3 or rest destination can therefore hold **maintenance credentials** next to its
+credentials ([ADR 0031](docs/adr/0031-keep-delete-rights-on-the-maintenance-agent-with-separate-credentials.md)).
+When they are set, only the destination's maintenance agent receives them, for
+retention sweeps, integrity checks and repairs. Backups, restores and browsing get the
+destination credentials, which can then be credentials that cannot delete. The GUI
+shows which agent holds delete rights.
+
+restic must still be able to delete its own lock files: it replaces its lock every five
+minutes and gives up after 30 minutes when it cannot remove the old one. Give the backup
+credentials write access plus delete on `locks/` only:
+
+- **S3**: a key whose policy allows reading, listing and writing the repository's
+  objects, and `s3:DeleteObject` only on `<prefix>/locks/*`. With versioning (or object
+  lock) on the bucket, a delete only adds a delete marker and the previous version stays
+  recoverable until a lifecycle rule expires it, which also delays the space that prune
+  frees.
+- **rest-server**: run it with `--append-only` for the backup user (deletes are refused
+  except for locks), and a second rest-server on the same data directory without it,
+  reachable from the maintenance agent only. Enter that server's URL in the maintenance
+  credentials.
+- **SFTP and local**: Arkeep cannot split delete rights there. Use a rest-server in
+  front of the storage, or snapshots on the storage itself (ZFS, Btrfs).
+- **rclone**: credentials live in `rclone.conf` on each agent, not in Arkeep. Configure
+  the remote with a key that cannot delete on the backup hosts and with a full key on
+  the maintenance agent, under the same remote name.
+
+Without maintenance credentials every job receives the destination credentials, as in
+earlier releases.
+
 ### Session and token revocation
 
 Arkeep uses two tokens per session:
@@ -172,25 +207,38 @@ is not the account owner.
 
 ### API tokens
 
-Users can create API tokens on their profile for programs that read the API, such as a
-Home Assistant integration (ADR 0027).
+Users can create API tokens on their profile for programs that use the API, such as a
+Home Assistant integration or an Ansible playbook (ADR 0027, scopes in ADR 0030).
 
-- A token is read-only: it authenticates `GET` requests with the rights of the `user`
-  role, whatever its owner's role. Any other request made with it is refused.
+- A token has a scope, chosen at creation:
+  - `read` (the default, and the only scope a `user` can create) authenticates `GET`
+    requests with the rights of the `user` role, whatever its owner's role. Any other
+    request made with it is refused.
+  - `operate` also runs policies, retention sweeps, checks and snapshot syncs, and
+    cancels jobs, with its owner's role. It changes no configuration.
+  - `write` also changes agents, destinations, policies, snapshots and settings, with its
+    owner's role.
+  Only an administrator can create an `operate` or `write` token, and such a token acts
+  as `read` while its owner is not an administrator.
+- No token, whatever its scope, can manage accounts or credentials: API tokens, users and
+  their passwords, two-factor authentication, the profile, OIDC providers and SMTP
+  settings take a session.
 - Only its SHA-256 hash is stored; the token is shown once, at creation.
 - It stops working when it expires, when it is revoked, and while its owner is disabled.
   Users revoke their own tokens on their profile; admins revoke anyone's under
-  **Settings → API Tokens**. Creating and revoking a token are audited.
+  **Settings → API Tokens**. Creating and revoking a token are audited, and so is every
+  change made with a token: the audit log records which token made it.
 - An administrator's Set password, a password reset by email, an administrator's
   two-factor reset and an OIDC login refused by the allowed groups revoke every token of
   the user, as they end every session: a token created with a stolen session does not
   outlive the clean-up. A password change from the profile keeps them.
 - A token is not bound to the OIDC session lifetime (`session_max_hours`): to cut the
   access of an OIDC user at once, disable the user in Arkeep.
-- A token cannot list, create or revoke tokens.
 
-Treat a token like a password for read access: it can read everything the `user` role
-can, job logs included.
+Treat a `read` token like a password for read access: it can read everything the `user`
+role can, job logs included. Treat an `operate` token like an administrator's read
+access, and a `write` token like an administrator's password: it can add a policy whose
+hooks run commands on an agent. Give tokens an expiry and the smallest scope that works.
 
 ### Passwords set by an administrator
 
@@ -216,6 +264,8 @@ The `/metrics` endpoint (Prometheus text format) is served on the same port as t
 However, the endpoint can reveal information about your deployment (number of agents, job frequency, error rates) that you may not want public.
 
 **Recommendation:** set `ARKEEP_METRICS_TOKEN` (or `--metrics-token`). `/metrics` then answers `401` unless the request carries `Authorization: Bearer <token>`; the token is compared in constant time. Configure the same token in your Prometheus scrape job (`authorization.credentials`).
+
+The per-policy and per-destination metrics (`arkeep_policy_*`, `arkeep_destination_*`) carry policy and destination names, so they are exposed only when a metrics token is set.
 
 You can also, or instead, restrict access at the reverse-proxy or firewall level so only your Prometheus scraper can reach it:
 

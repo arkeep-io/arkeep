@@ -5,7 +5,6 @@ import { useForm, useField } from 'vee-validate'
 import { toTypedSchema } from '@vee-validate/zod'
 import { z } from 'zod'
 import { Alert, AlertDescription } from '@/components/ui/alert'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
     Dialog,
@@ -32,6 +31,7 @@ import { AlertCircle, ArrowLeft, BellRing, Loader2, Pencil, Plus, Send, Trash2 }
 import { api, apiErrorMessage } from '@/services/api'
 import { PROVIDER_TYPES, providerTypeDef, sortedProviderTypes, type ProviderTypeDef } from '@/lib/notificationProviders'
 import type { ApiResponse, NotificationProvider, NotificationProviderPriorities } from '@/types'
+import EnabledBadge from '@/components/shared/EnabledBadge.vue'
 
 // ---------------------------------------------------------------------------
 // List
@@ -313,9 +313,7 @@ async function confirmDelete() {
                     <div class="min-w-0">
                         <div class="flex items-center gap-2">
                             <span class="text-sm font-medium truncate">{{ p.name }}</span>
-                            <Badge :variant="p.enabled ? 'default' : 'secondary'">
-                                {{ p.enabled ? t('common.enabled') : t('common.disabled') }}
-                            </Badge>
+                            <EnabledBadge :enabled="p.enabled" />
                         </div>
                         <p class="text-xs text-muted-foreground truncate">
                             {{ providerTypeDef(p.type) ? t(providerTypeDef(p.type)!.labelKey) : p.type }}<template v-if="summary(p)"> · {{ summary(p)

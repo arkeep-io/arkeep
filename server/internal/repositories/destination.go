@@ -124,19 +124,21 @@ func (r *gormDestinationRepository) ResetRepoInitialized(ctx context.Context, id
 }
 
 // Delete soft-deletes a destination by ID and wipes its stored secrets
-// (credentials and repository password) in the same transaction. The row
-// itself is kept so snapshots and job history keep resolving the destination's
-// name, type and config, but nothing sensitive outlives the deletion: restoring
+// (backup and maintenance credentials, repository password) in the same
+// transaction. The row itself is kept so snapshots and job history keep
+// resolving the destination's name, type and config, but nothing sensitive
+// outlives the deletion: restoring
 // a snapshot of a deleted destination requires the caller to supply the
 // credentials again.
 // Returns ErrNotFound if no live record exists.
 func (r *gormDestinationRepository) Delete(ctx context.Context, id uuid.UUID) error {
-	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		result := tx.Model(&db.Destination{}).
 			Where("id = ?", id).
 			Updates(map[string]any{
-				"credentials":   "",
-				"repo_password": "",
+				"credentials":             "",
+				"maintenance_credentials": "",
+				"repo_password":           "",
 			})
 		if result.Error != nil {
 			return fmt.Errorf("destinations: delete: wipe secrets: %w", result.Error)
@@ -149,6 +151,11 @@ func (r *gormDestinationRepository) Delete(ctx context.Context, id uuid.UUID) er
 		}
 		return nil
 	})
+	if err != nil {
+		return err
+	}
+	emptyWAL(ctx, r.db)
+	return nil
 }
 
 // destinationSortColumns are the sortable columns of the destinations list.
@@ -607,4 +614,10 @@ func (r *gormDestinationRepository) List(ctx context.Context, opts ListOptions) 
 	}
 
 	return destinations, total, nil
+}
+
+// emptyWAL erases the secrets just wiped from the write-ahead log too. A
+// failure does not undo the deletion: db.CleanWAL tries again within minutes.
+func emptyWAL(ctx context.Context, gdb *gorm.DB) {
+	_ = db.EmptyWAL(context.WithoutCancel(ctx), gdb)
 }

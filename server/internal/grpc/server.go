@@ -367,6 +367,7 @@ func (s *Server) Register(ctx context.Context, req *proto.RegisterRequest) (*pro
 			existing.Arch = req.Arch
 			existing.DockerAvailable = req.Capabilities != nil && req.Capabilities.Docker
 			existing.RepairAvailable = req.Capabilities != nil && req.Capabilities.Repair
+			existing.RepositoryRetentionAvailable = req.Capabilities != nil && req.Capabilities.RepositoryRetention
 
 			if err := s.agentRepo.Update(ctx, existing); err != nil {
 				logger.Error("register: failed to update agent record", zap.Error(err))
@@ -399,16 +400,17 @@ func (s *Server) Register(ctx context.Context, req *proto.RegisterRequest) (*pro
 	// ID is a UUIDv7 generated in the BeforeCreate hook (see db/models.go).
 	// Default display name is the hostname — the user can rename it in the GUI.
 	agent := &db.Agent{
-		Name:            req.Hostname,
-		Hostname:        req.Hostname,
-		Version:         req.Version,
-		ResticVersion:   req.ResticVersion,
-		RcloneVersion:   req.RcloneVersion,
-		OS:              req.Os,
-		Arch:            req.Arch,
-		Status:          "offline", // transitions to "online" when StreamJobs opens
-		DockerAvailable: req.Capabilities != nil && req.Capabilities.Docker,
-		RepairAvailable: req.Capabilities != nil && req.Capabilities.Repair,
+		Name:                         req.Hostname,
+		Hostname:                     req.Hostname,
+		Version:                      req.Version,
+		ResticVersion:                req.ResticVersion,
+		RcloneVersion:                req.RcloneVersion,
+		OS:                           req.Os,
+		Arch:                         req.Arch,
+		Status:                       "offline", // transitions to "online" when StreamJobs opens
+		DockerAvailable:              req.Capabilities != nil && req.Capabilities.Docker,
+		RepairAvailable:              req.Capabilities != nil && req.Capabilities.Repair,
+		RepositoryRetentionAvailable: req.Capabilities != nil && req.Capabilities.RepositoryRetention,
 	}
 
 	if err := s.agentRepo.Create(ctx, agent); err != nil {
@@ -445,6 +447,14 @@ func (s *Server) Heartbeat(ctx context.Context, req *proto.HeartbeatRequest) (*p
 	agentID, err := s.authenticateAgent(ctx, req.AgentId)
 	if err != nil {
 		return nil, err
+	}
+
+	// Online means the server can dispatch to the agent, which takes its job
+	// stream. A heartbeat without one (before StreamJobs opens, or from an
+	// agent whose stream the server no longer holds) does not mark it online:
+	// StreamJobs does when the stream opens.
+	if !s.agentManager.IsConnected(req.AgentId) {
+		return &proto.HeartbeatResponse{}, nil
 	}
 
 	if err := s.agentRepo.UpdateStatus(ctx, agentID, "online", time.Now().UTC()); err != nil {
@@ -517,7 +527,12 @@ func (s *Server) StreamJobs(req *proto.StreamJobsRequest, stream proto.AgentServ
 	// dispatch jobs to it by calling manager.Dispatch(agentID, job).
 	// Docker availability is read from the capabilities cached during the
 	// Register RPC — StreamJobsRequest does not carry capability fields.
-	session := s.agentManager.Register(req.AgentId, agent.Hostname, s.dockerAvailable(req.AgentId), stream)
+	// streamCtx ends with the RPC, or earlier when the manager closes the
+	// stream: replaced by a newer connection, or declared stale by the
+	// watchdog. Returning then ends the RPC, and the agent reconnects.
+	streamCtx, closeStream := context.WithCancel(ctx)
+	defer closeStream()
+	session := s.agentManager.RegisterStream(req.AgentId, agent.Hostname, s.dockerAvailable(req.AgentId), stream, closeStream)
 
 	if s.notifSvc != nil {
 		go func() {
@@ -544,8 +559,10 @@ func (s *Server) StreamJobs(req *proto.StreamJobsRequest, stream proto.AgentServ
 	// while it was away.
 	s.notifyQueue()
 
-	// Block until the client disconnects or the server shuts down.
-	<-ctx.Done()
+	// Block until the client disconnects, the server shuts down, or the
+	// manager closes the stream.
+	<-streamCtx.Done()
+	closedByServer := ctx.Err() == nil
 
 	// Cleanup: remove from in-memory registry and mark offline in the DB.
 	//
@@ -558,7 +575,11 @@ func (s *Server) StreamJobs(req *proto.StreamJobsRequest, stream proto.AgentServ
 	if !s.agentManager.Deregister(req.AgentId, session) {
 		s.logger.Info("StreamJobs stream closed for a superseded session, skipping cleanup",
 			zap.String("agent_id", req.AgentId),
+			zap.Bool("closed_by_server", closedByServer),
 		)
+		if closedByServer {
+			return status.Error(codes.Unavailable, "connection replaced or declared stale: reconnect")
+		}
 		return nil
 	}
 
@@ -1292,6 +1313,18 @@ func (s *Server) ReportSnapshotImport(ctx context.Context, req *proto.SnapshotIm
 	}
 	s.agentManager.DeliverSnapshotImport(req)
 	return &proto.SnapshotImportResponse{Ok: true}, nil
+}
+
+// ReportForgetPreview receives the result of a JOB_TYPE_FORGET_PREVIEW
+// request: what the repository-wide retention pass of a destination would
+// keep and remove. It delivers the result to the waiting RequestForgetPreview
+// call via the agent manager.
+func (s *Server) ReportForgetPreview(ctx context.Context, req *proto.ForgetPreviewReport) (*proto.ForgetPreviewResponse, error) {
+	if _, err := s.authenticateAgent(ctx, req.AgentId); err != nil {
+		return nil, err
+	}
+	s.agentManager.DeliverForgetPreview(req)
+	return &proto.ForgetPreviewResponse{Ok: true}, nil
 }
 
 // ReportSnapshotReconcile receives the authoritative list of snapshot IDs still

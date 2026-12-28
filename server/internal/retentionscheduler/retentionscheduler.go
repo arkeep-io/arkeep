@@ -18,6 +18,13 @@
 //     it once the destination is free (issues #285, #319)
 //  5. Create one JobRetentionTag per tag, then dispatch a JOB_TYPE_FORGET
 //     JobAssignment to the agent
+//
+// A destination whose retention scope is "repository" (issue #559) adds one
+// more pass to the sweep: after the per-policy tags, the agent runs forget
+// over the whole repository, grouped by the destination's group-by and
+// narrowed by its host and tag filters, so imported snapshots and those of
+// detached policies are pruned too. It has its own JobRetentionTag row,
+// labelled retention.RepositorySweep.Label().
 package retentionscheduler
 
 import (
@@ -36,9 +43,11 @@ import (
 	"github.com/arkeep-io/arkeep/server/internal/db"
 	"github.com/arkeep-io/arkeep/server/internal/destqueue"
 	"github.com/arkeep-io/arkeep/server/internal/destutil"
+	"github.com/arkeep-io/arkeep/server/internal/healthcheck"
 	"github.com/arkeep-io/arkeep/server/internal/policyutil"
 	"github.com/arkeep-io/arkeep/server/internal/repositories"
 	proto "github.com/arkeep-io/arkeep/shared/proto"
+	"github.com/arkeep-io/arkeep/shared/retention"
 )
 
 // destinationPayload mirrors the struct of the same name in
@@ -72,6 +81,10 @@ type retentionSweepPayload struct {
 	RepoPassword string             `json:"repo_password"`
 	Retention    retentionPayload   `json:"retention"`
 	Tags         []string           `json:"tags"`
+	// Repository is the repository-wide pass of a destination whose
+	// retention scope is "repository", run after the per-tag passes. Omitted
+	// for the "policies" scope.
+	Repository *retention.RepositorySweep `json:"repository,omitempty"`
 }
 
 // RetentionScheduler wraps gocron and coordinates retention job creation and
@@ -81,12 +94,26 @@ type RetentionScheduler struct {
 	cron     gocron.Scheduler
 	dests    repositories.DestinationRepository
 	jobs     repositories.JobRepository
+	agents   repositories.AgentRepository
 	agentMgr *agentmanager.Manager
 	logger   *zap.Logger
 	running  atomic.Bool
 	// queue holds sweeps whose destination is busy (issue #285). Required
 	// before the first sweep; set via SetQueue.
 	queue *destqueue.Dispatcher
+	// pinger may be nil. Set via SetPinger; used to ping the destination's
+	// Healthchecks check when a scheduled run is skipped.
+	pinger *healthcheck.Pinger
+}
+
+// errAlreadyActive ends the error of a run skipped because one of the same
+// kind is already pending, queued or running: that one does the work.
+var errAlreadyActive = errors.New("already queued or running")
+
+// SetPinger attaches the Healthchecks pinger. Safe to skip: without it, a
+// scheduled run that is skipped sends no /fail ping.
+func (s *RetentionScheduler) SetPinger(p *healthcheck.Pinger) {
+	s.pinger = p
 }
 
 // SetQueue attaches the destination queue. Must be called before Start.
@@ -99,6 +126,7 @@ func (s *RetentionScheduler) SetQueue(q *destqueue.Dispatcher) {
 func New(
 	dests repositories.DestinationRepository,
 	jobs repositories.JobRepository,
+	agents repositories.AgentRepository,
 	agentMgr *agentmanager.Manager,
 	logger *zap.Logger,
 ) (*RetentionScheduler, error) {
@@ -111,6 +139,7 @@ func New(
 		cron:     c,
 		dests:    dests,
 		jobs:     jobs,
+		agents:   agents,
 		agentMgr: agentMgr,
 		logger:   logger.Named("retention_scheduler"),
 	}, nil
@@ -176,30 +205,39 @@ func (s *RetentionScheduler) addJob(dest *db.Destination) error {
 	destID := dest.ID
 	_, err := s.cron.NewJob(
 		gocron.CronJob(dest.RetentionSchedule, false),
-		gocron.NewTask(func() {
-			ctx := context.Background()
-			d, err := s.dests.GetByID(ctx, destID)
-			if err != nil {
-				s.logger.Warn("failed to reload destination for retention tick",
-					zap.String("destination_id", destID.String()),
-					zap.Error(err),
-				)
-				return
-			}
-			if !eligible(d) {
-				return
-			}
-			if _, err := s.runJob(ctx, d); err != nil {
-				s.logger.Warn("retention tick did not dispatch",
-					zap.String("destination_id", destID.String()),
-					zap.Error(err),
-				)
-			}
-		}),
+		gocron.NewTask(func() { s.tick(context.Background(), destID) }),
 		gocron.WithTags(destID.String()),
 		gocron.WithSingletonMode(gocron.LimitModeReschedule),
 	)
 	return err
+}
+
+// tick is a scheduled run of the destination: it starts a retention unless the
+// destination no longer qualifies for one.
+func (s *RetentionScheduler) tick(ctx context.Context, destID uuid.UUID) {
+	d, err := s.dests.GetByID(ctx, destID)
+	if err != nil {
+		s.logger.Warn("failed to reload destination for retention tick",
+			zap.String("destination_id", destID.String()),
+			zap.Error(err),
+		)
+		return
+	}
+	if !eligible(d) {
+		return
+	}
+	if _, err := s.runJob(ctx, d); err != nil {
+		s.logger.Warn("retention tick did not dispatch",
+			zap.String("destination_id", destID.String()),
+			zap.Error(err),
+		)
+		// Nothing ran and nothing will until the next tick: tell the
+		// destination's Healthchecks check now rather than after its grace
+		// time. A run already in flight does the work, so is no failure.
+		if !errors.Is(err, errAlreadyActive) {
+			s.pinger.ReportSkipped(ctx, d, "retention", err.Error())
+		}
+	}
 }
 
 // AddDestination schedules a destination's retention sweep. Safe to call
@@ -286,7 +324,13 @@ func (s *RetentionScheduler) runJob(ctx context.Context, dest *db.Destination) (
 	if err != nil {
 		return nil, fmt.Errorf("failed to build retention tags for destination %s: %w", dest.ID, err)
 	}
-	if len(tags) == 0 {
+	sweep, err := s.repositorySweep(ctx, dest, agentID)
+	if err != nil {
+		return nil, fmt.Errorf("destination %s: %w", dest.ID, err)
+	}
+	// A repository-scoped sweep has work to do without any policy: a
+	// destination adopted from an imported repository may have none yet.
+	if len(tags) == 0 && sweep == nil {
 		return nil, fmt.Errorf("destination %s has no attached policies to sweep", dest.ID)
 	}
 	// A destination created without importing a repository only has the
@@ -311,7 +355,7 @@ func (s *RetentionScheduler) runJob(ctx context.Context, dest *db.Destination) (
 		return nil, err
 	}
 	if active {
-		return nil, fmt.Errorf("a retention sweep of destination %s is already queued or running", dest.ID)
+		return nil, fmt.Errorf("a retention sweep of destination %s is %w", dest.ID, errAlreadyActive)
 	}
 
 	job := &db.Job{
@@ -335,7 +379,7 @@ func (s *RetentionScheduler) runJob(ctx context.Context, dest *db.Destination) (
 		)
 	}
 
-	err = s.start(ctx, job, dest, tags, password, s.queue.AdmitNew(job.ID, job.Type))
+	err = s.start(ctx, job, dest, tags, sweep, password, s.queue.AdmitNew(job.ID, job.Type))
 	if errors.Is(err, destqueue.ErrNotAdmitted) {
 		return job, s.queue.Enqueue(ctx, job.ID)
 	}
@@ -374,7 +418,11 @@ func (s *RetentionScheduler) StartQueued(ctx context.Context, job *db.Job, admit
 	if err != nil {
 		return fmt.Errorf("failed to build retention tags for destination %s: %w", dest.ID, err)
 	}
-	if len(tags) == 0 {
+	sweep, err := s.repositorySweep(ctx, dest, job.AgentID)
+	if err != nil {
+		return s.failQueued(ctx, job.ID, err.Error())
+	}
+	if len(tags) == 0 && sweep == nil {
 		return s.failQueued(ctx, job.ID, "the destination has no attached policies to sweep")
 	}
 	password := destutil.RepoPassword(dest, policies)
@@ -382,7 +430,27 @@ func (s *RetentionScheduler) StartQueued(ctx context.Context, job *db.Job, admit
 		return s.failQueued(ctx, job.ID, "the repository password of the destination is unknown")
 	}
 
-	return s.start(ctx, job, dest, tags, password, admit)
+	return s.start(ctx, job, dest, tags, sweep, password, admit)
+}
+
+// repositorySweep returns the repository-wide pass of dest (issue #559), or
+// nil when its retention scope only covers the attached policies. It refuses
+// the pass when the retention agent has not reported the repository
+// retention capability: an older agent would ignore the payload field and
+// report a sweep that skipped it as a success.
+func (s *RetentionScheduler) repositorySweep(ctx context.Context, dest *db.Destination, agentID uuid.UUID) (*retention.RepositorySweep, error) {
+	sweep, err := destutil.RepositorySweep(dest)
+	if err != nil || sweep == nil {
+		return nil, err
+	}
+	agent, err := s.agents.GetByID(ctx, agentID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to load retention agent %s: %w", agentID, err)
+	}
+	if !agent.RepositoryRetentionAvailable {
+		return nil, fmt.Errorf("the retention scope is the whole repository, but retention agent %s does not support it: update the agent", agent.Name)
+	}
+	return sweep, nil
 }
 
 func (s *RetentionScheduler) failQueued(ctx context.Context, jobID uuid.UUID, errMsg string) error {
@@ -394,7 +462,7 @@ func (s *RetentionScheduler) failQueued(ctx context.Context, jobID uuid.UUID, er
 // creates the JobRetentionTag records and dispatches the sweep. When admit
 // refuses, nothing is created or sent and destqueue.ErrNotAdmitted is
 // returned.
-func (s *RetentionScheduler) start(ctx context.Context, job *db.Job, dest *db.Destination, tags []string, password string, admit destqueue.AdmitFunc) error {
+func (s *RetentionScheduler) start(ctx context.Context, job *db.Job, dest *db.Destination, tags []string, sweep *retention.RepositorySweep, password string, admit destqueue.AdmitFunc) error {
 	admitted, err := admit(ctx, []uuid.UUID{dest.ID})
 	if err != nil {
 		return fmt.Errorf("failed to acquire destination busy gate: %w", err)
@@ -403,7 +471,11 @@ func (s *RetentionScheduler) start(ctx context.Context, job *db.Job, dest *db.De
 		return destqueue.ErrNotAdmitted
 	}
 
-	for _, tag := range tags {
+	rows := tags
+	if sweep != nil {
+		rows = append(append([]string(nil), tags...), sweep.Label())
+	}
+	for _, tag := range rows {
 		if err := s.jobs.CreateRetentionTag(ctx, &db.JobRetentionTag{
 			JobID:         job.ID,
 			DestinationID: dest.ID,
@@ -418,7 +490,7 @@ func (s *RetentionScheduler) start(ctx context.Context, job *db.Job, dest *db.De
 		}
 	}
 
-	if err := s.dispatch(job, dest, job.AgentID, tags, password); err != nil {
+	if err := s.dispatch(job, dest, job.AgentID, tags, sweep, password); err != nil {
 		if relErr := s.dests.ReleaseBusy(ctx, dest.ID, job.ID); relErr != nil {
 			s.logger.Error("failed to release destination busy gate after dispatch failure",
 				zap.String("destination_id", dest.ID.String()),
@@ -453,15 +525,18 @@ func buildTags(policies []db.Policy) ([]string, error) {
 	return tags, nil
 }
 
-func (s *RetentionScheduler) dispatch(job *db.Job, dest *db.Destination, agentID uuid.UUID, tags []string, password string) error {
+func (s *RetentionScheduler) dispatch(job *db.Job, dest *db.Destination, agentID uuid.UUID, tags []string, sweep *retention.RepositorySweep, password string) error {
+	// forget --prune deletes: the sweep gets the maintenance credentials
+	// when the destination has them (ADR 0031).
+	maintDest := destutil.ForRole(dest, destutil.RoleMaintenance)
 	payload := retentionSweepPayload{
 		Destination: destinationPayload{
 			DestinationID: dest.ID.String(),
 			Type:          dest.Type,
-			RepoURL:       destutil.BuildRepoURL(dest),
-			Credentials:   string(dest.Credentials),
-			Config:        dest.Config,
-			Env:           destutil.BuildEnv(dest),
+			RepoURL:       destutil.BuildRepoURL(maintDest),
+			Credentials:   string(maintDest.Credentials),
+			Config:        maintDest.Config,
+			Env:           destutil.BuildEnv(maintDest),
 		},
 		RepoPassword: password,
 		Retention: retentionPayload{
@@ -472,7 +547,8 @@ func (s *RetentionScheduler) dispatch(job *db.Job, dest *db.Destination, agentID
 			Monthly: dest.RetentionMonthly,
 			Yearly:  dest.RetentionYearly,
 		},
-		Tags: tags,
+		Tags:       tags,
+		Repository: sweep,
 	}
 
 	payloadBytes, err := json.Marshal(payload)
@@ -495,6 +571,7 @@ func (s *RetentionScheduler) dispatch(job *db.Job, dest *db.Destination, agentID
 		zap.String("destination_id", dest.ID.String()),
 		zap.String("agent_id", agentID.String()),
 		zap.Int("tags", len(tags)),
+		zap.Bool("repository_pass", sweep != nil),
 	)
 	return nil
 }

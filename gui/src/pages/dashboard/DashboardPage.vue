@@ -29,7 +29,8 @@ import {
     componentToString,
     type ChartConfig,
 } from '@/components/ui/chart'
-import { statusVariant, statusClass, statusLabel, statusIcon, formatDate, formatDuration, jobTypeLabel } from '@/lib/jobUtils'
+import { statusVariant, statusClass, statusLabel, statusIcon, formatDate, jobTypeLabel } from '@/lib/jobUtils'
+import LiveDuration from '@/components/shared/LiveDuration.vue'
 
 // ---------------------------------------------------------------------------
 // Local types — mirror dashboardResponse in server/internal/api/dashboard.go
@@ -455,7 +456,7 @@ useLiveRefresh(['jobs', 'agents', 'policies', 'destinations', 'snapshots'], fetc
                                     {{ formatDate(job.started_at) }}
                                 </TableCell>
                                 <TableCell class="text-sm text-muted-foreground font-mono">
-                                    {{ formatDuration(job.started_at, job.ended_at) }}
+                                    <LiveDuration :started-at="job.started_at" :ended-at="job.ended_at" :live="job.status === 'running'" />
                                 </TableCell>
                             </TableRow>
                         </template>

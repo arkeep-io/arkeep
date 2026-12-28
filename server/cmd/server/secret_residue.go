@@ -40,6 +40,10 @@ func vacuumSecretResidue(ctx context.Context, gormDB *gorm.DB, settingsRepo repo
 	if err := gormDB.WithContext(ctx).Exec("VACUUM").Error; err != nil {
 		return fmt.Errorf("failed to vacuum database: %w", err)
 	}
+	// The rebuilt file is in the write-ahead log until then.
+	if err := db.EmptyWAL(ctx, gormDB); err != nil {
+		return err
+	}
 	if err := settingsRepo.Set(ctx, secretResidueVacuumSettingKey, db.EncryptedString("true")); err != nil {
 		return fmt.Errorf("failed to record secret residue vacuum: %w", err)
 	}

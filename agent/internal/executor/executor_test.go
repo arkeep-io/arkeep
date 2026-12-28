@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -468,6 +469,104 @@ func TestTranslateExcludePatterns(t *testing.T) {
 				t.Errorf("translateExcludePatterns(%q, %q) = %q, want %q", tt.patterns, tt.hostRoot, got, tt.want)
 			}
 		})
+	}
+}
+
+// TestExecuteBackup_PassesExcludeOptions verifies the exclusion options of a
+// backup payload reach restic's backup command line.
+func TestExecuteBackup_PassesExcludeOptions(t *testing.T) {
+	dir := t.TempDir()
+	callLog := filepath.Join(dir, "calls")
+	script := filepath.Join(dir, "fake-restic.sh")
+	// Records the arguments of each call on one line and succeeds.
+	body := "#!/bin/sh\necho \"$*\" >> '" + callLog + "'\nexit 0\n"
+	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	raw, err := json.Marshal(backupPayload{
+		Sources:          `["` + dir + `"]`,
+		RepoPassword:     "pw",
+		Destinations:     []destinationPayload{{DestinationID: "dest-1", Type: "s3", RepoURL: "s3:s3.example.com/b/"}},
+		ExcludeCaches:    true,
+		ExcludeIfPresent: []string{".nobackup"},
+		OneFileSystem:    true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	e := New(restic.NewWrapperWithBinaries(script, "/fake/rclone", zap.NewNop()), nil, nil, zap.NewNop(), "", "")
+	job := JobAssignment{JobID: "job-1", Type: proto.JobType_JOB_TYPE_BACKUP, Payload: raw}
+	e.executeBackup(context.Background(), job, fakeSink{}, &fakeReporter{})
+
+	data, err := os.ReadFile(callLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var backup string
+	for line := range strings.Lines(string(data)) {
+		if strings.HasPrefix(line, "backup ") {
+			backup = line
+		}
+	}
+	if backup == "" {
+		t.Fatalf("restic backup never ran (calls: %q)", data)
+	}
+	want := []string{"--exclude-caches", "--exclude-if-present .nobackup"}
+	if runtime.GOOS != "windows" {
+		want = append(want, "--one-file-system")
+	}
+	for _, w := range want {
+		if !strings.Contains(backup, w) {
+			t.Errorf("backup call %q is missing %q", backup, w)
+		}
+	}
+}
+
+// TestExecuteBackup_PassesLimits verifies the policy's transfer rate limits
+// of a backup payload reach restic, each replacing the agent default only for
+// the direction it sets, and that every restic call of the backup gets them.
+func TestExecuteBackup_PassesLimits(t *testing.T) {
+	dir := t.TempDir()
+	callLog := filepath.Join(dir, "calls")
+	script := filepath.Join(dir, "fake-restic.sh")
+	// Records the arguments of each call on one line and succeeds.
+	body := "#!/bin/sh\necho \"$*\" >> '" + callLog + "'\nexit 0\n"
+	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	raw, err := json.Marshal(backupPayload{
+		Sources:        `["` + dir + `"]`,
+		RepoPassword:   "pw",
+		Destinations:   []destinationPayload{{DestinationID: "dest-1", Type: "s3", RepoURL: "s3:s3.example.com/b/"}},
+		LimitUploadKiB: 100,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	w := restic.NewWrapperWithBinaries(script, "/fake/rclone", zap.NewNop())
+	w.SetDefaultLimits(restic.Limits{UploadKiB: 512, DownloadKiB: 2048})
+	e := New(w, nil, nil, zap.NewNop(), "", "")
+	job := JobAssignment{JobID: "job-1", Type: proto.JobType_JOB_TYPE_BACKUP, Payload: raw}
+	e.executeBackup(context.Background(), job, fakeSink{}, &fakeReporter{})
+
+	data, err := os.ReadFile(callLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const limits = "--limit-upload 100 --limit-download 2048 "
+	sawBackup := false
+	for line := range strings.Lines(string(data)) {
+		if !strings.HasPrefix(line, limits) {
+			t.Errorf("restic call %q does not start with %q", strings.TrimSpace(line), limits)
+		}
+		sawBackup = sawBackup || strings.HasPrefix(line, limits+"backup ")
+	}
+	if !sawBackup {
+		t.Fatalf("restic backup never ran (calls: %q)", data)
 	}
 }
 

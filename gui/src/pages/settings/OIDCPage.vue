@@ -6,7 +6,6 @@ import { toTypedSchema } from '@vee-validate/zod'
 import { z } from 'zod'
 import { integerInRange } from '@/lib/validation'
 import { Alert, AlertDescription } from '@/components/ui/alert'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
     Dialog,
@@ -37,6 +36,7 @@ import { Separator } from '@/components/ui/separator'
 import { AlertCircle, Check, ClipboardCopy, Loader2, Pencil, Plus, RefreshCw, Trash2 } from '@lucide/vue'
 import { api, apiErrorMessage } from '@/services/api'
 import type { ApiResponse, OIDCProvider } from '@/types'
+import EnabledBadge from '@/components/shared/EnabledBadge.vue'
 
 // ---------------------------------------------------------------------------
 // List state
@@ -278,9 +278,7 @@ onMounted(fetchOIDC)
             <div class="flex items-center justify-between gap-3">
                 <div class="flex items-center gap-2 min-w-0">
                     <span class="font-medium truncate">{{ provider.name }}</span>
-                    <Badge :variant="provider.enabled ? 'default' : 'secondary'">
-                        {{ provider.enabled ? t('common.enabled') : t('common.disabled') }}
-                    </Badge>
+                    <EnabledBadge :enabled="provider.enabled" />
                 </div>
                 <div class="flex items-center gap-1 shrink-0">
                     <Button variant="ghost" size="icon" :aria-label="t('common.edit')" @click="openEditSheet(provider)">

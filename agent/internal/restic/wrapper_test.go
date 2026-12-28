@@ -146,6 +146,84 @@ func TestBuildBackupArgs_Host(t *testing.T) {
 	}
 }
 
+// TestBuildBackupArgs_ExcludeOptions verifies each of the policy's exclusion
+// options becomes its restic flag before "--", that unset options add
+// nothing, and that --one-file-system is left out on Windows, where restic
+// fails the backup with it.
+func TestBuildBackupArgs_ExcludeOptions(t *testing.T) {
+	tests := []struct {
+		name string
+		opts BackupOptions
+		goos string
+		want []string // flags expected between "backup --json" and "--"
+	}{
+		{
+			name: "none set",
+			opts: BackupOptions{},
+			goos: "linux",
+			want: []string{},
+		},
+		{
+			name: "exclude caches",
+			opts: BackupOptions{ExcludeCaches: true},
+			goos: "linux",
+			want: []string{"--exclude-caches"},
+		},
+		{
+			name: "exclude if present, once per entry",
+			opts: BackupOptions{ExcludeIfPresent: []string{".nobackup", "CACHEDIR.TAG:Signature: 8a477f597d28d172789f06886806bc55"}},
+			goos: "linux",
+			want: []string{
+				"--exclude-if-present", ".nobackup",
+				"--exclude-if-present", "CACHEDIR.TAG:Signature: 8a477f597d28d172789f06886806bc55",
+			},
+		},
+		{
+			name: "one file system",
+			opts: BackupOptions{OneFileSystem: true},
+			goos: "linux",
+			want: []string{"--one-file-system"},
+		},
+		{
+			name: "one file system is left out on windows",
+			opts: BackupOptions{OneFileSystem: true, ExcludeCaches: true},
+			goos: "windows",
+			want: []string{"--use-fs-snapshot", "--exclude-caches"},
+		},
+		{
+			name: "all together, after the patterns",
+			opts: BackupOptions{
+				ExcludePatterns:  []string{"*.tmp"},
+				ExcludeCaches:    true,
+				ExcludeIfPresent: []string{".nobackup"},
+				OneFileSystem:    true,
+			},
+			goos: "linux",
+			want: []string{
+				"--exclude", "*.tmp",
+				"--exclude-caches",
+				"--exclude-if-present", ".nobackup",
+				"--one-file-system",
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tt.opts.Sources = []string{"/data"}
+			args := buildBackupArgs(tt.opts, tt.goos)
+			end := slices.Index(args, "--")
+			if end == -1 {
+				t.Fatalf("expected a \"--\" end-of-options marker in args, got %v", args)
+			}
+			if got := args[2:end]; !slices.Equal(got, tt.want) {
+				t.Errorf("flags = %q, want %q", got, tt.want)
+			}
+			assertSourcesAfterEndOfOptions(t, args, tt.opts.Sources)
+		})
+	}
+}
+
 func TestBuildStdinBackupArgs_Host(t *testing.T) {
 	opts := StdinBackupOptions{Command: "pg_dump mydb", Filename: "pgdump", Host: "nas-home"}
 	args := buildStdinBackupArgs(opts, nil, "linux")
@@ -292,7 +370,7 @@ func TestBuildCmd_SFTPRepository(t *testing.T) {
 	cmd := w.buildCmd(context.Background(), dest, []string{"snapshots"})
 
 	if !hasRcloneProgramOpt(cmd.Args, "/fake/rclone") {
-		t.Errorf("expected -o rclone.program=/fake/rclone in args, got %v", cmd.Args)
+		t.Errorf("expected -o %s in args, got %v", rcloneProgramOption("/fake/rclone"), cmd.Args)
 	}
 	if got := envVar(cmd.Env, "RCLONE_CONFIG_ARKEEPSFTP_HOST"); got != "backup.example.com" {
 		t.Errorf("rclone remote host env not propagated, got %q", got)
@@ -383,6 +461,63 @@ func TestBuildCmd_SFTPKnownHosts(t *testing.T) {
 	}
 }
 
+// restic splits the rclone.program option like a shell command line and,
+// outside quotes, treats backslashes and spaces as separators. buildCmd must
+// quote the path, or a Windows path becomes the program "C:".
+func TestBuildCmd_RcloneProgramQuoted(t *testing.T) {
+	const winBin = `C:\ProgramData\Arkeep\bin\rclone.exe`
+	w := &Wrapper{resticBin: "/fake/restic", rcloneBin: winBin}
+	dest := Destination{Type: DestSFTP, RepoURL: "rclone:arkeepsftp:/volume1/backup"}
+
+	cmd := w.buildCmd(context.Background(), dest, []string{"snapshots"})
+
+	want := `"rclone.program=""C:\ProgramData\Arkeep\bin\rclone.exe"""`
+	if !slices.Contains(cmd.Args, want) {
+		t.Errorf("expected %s in args, got %v", want, cmd.Args)
+	}
+}
+
+func TestRcloneProgramOption(t *testing.T) {
+	tests := []struct {
+		name string
+		bin  string
+		want string
+	}{
+		{"unix path", "/var/lib/arkeep/bin/rclone", `"rclone.program=""/var/lib/arkeep/bin/rclone"""`},
+		{"windows path", `C:\ProgramData\Arkeep\bin\rclone.exe`, `"rclone.program=""C:\ProgramData\Arkeep\bin\rclone.exe"""`},
+		{"path with spaces", `C:\Program Files\Arkeep\rclone.exe`, `"rclone.program=""C:\Program Files\Arkeep\rclone.exe"""`},
+		{"path with a double quote", `/opt/a"b/rclone`, `"rclone.program='/opt/a""b/rclone'"`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := rcloneProgramOption(tt.bin); got != tt.want {
+				t.Errorf("rcloneProgramOption(%q) = %s, want %s", tt.bin, got, tt.want)
+			}
+		})
+	}
+}
+
+// TestBuildCmd_RcloneProgramAcceptedByRestic runs the embedded restic: only
+// restic itself can tell whether the option survives its flag parser and its
+// command line splitter. The state directory holds the characters that either
+// of them treats as special.
+func TestBuildCmd_RcloneProgramAcceptedByRestic(t *testing.T) {
+	w, err := NewWrapper(NewExtractor(filepath.Join(t.TempDir(), "it's a, state dir")), zap.NewNop())
+	if err != nil {
+		t.Fatalf("NewWrapper: %v", err)
+	}
+	dest := Destination{
+		Type:     DestRclone,
+		RepoURL:  "rclone::local:" + filepath.ToSlash(filepath.Join(t.TempDir(), "repo")),
+		Password: "test",
+	}
+
+	out, err := w.buildCmd(context.Background(), dest, []string{"init"}).CombinedOutput()
+	if err != nil {
+		t.Fatalf("restic init through rclone: %v\n%s", err, out)
+	}
+}
+
 // Pure local/s3 destinations must NOT get the rclone.program option.
 func TestBuildCmd_NonRcloneNoRcloneProgram(t *testing.T) {
 	w := &Wrapper{resticBin: "/fake/restic", rcloneBin: "/fake/rclone"}
@@ -441,10 +576,10 @@ func TestBuildCmd_ResticCacheDir(t *testing.T) {
 }
 
 // hasRcloneProgramOpt reports whether args contains the consecutive pair
-// "-o" "rclone.program=<bin>".
+// "-o" and the rclone.program option for bin, encoded as buildCmd encodes it.
 func hasRcloneProgramOpt(args []string, bin string) bool {
 	for i := 0; i+1 < len(args); i++ {
-		if args[i] == "-o" && args[i+1] == "rclone.program="+bin {
+		if args[i] == "-o" && args[i+1] == rcloneProgramOption(bin) {
 			return true
 		}
 	}

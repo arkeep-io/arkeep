@@ -3,9 +3,11 @@ package api
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -18,6 +20,7 @@ import (
 	"github.com/arkeep-io/arkeep/server/internal/policyutil"
 	"github.com/arkeep-io/arkeep/server/internal/repositories"
 	"github.com/arkeep-io/arkeep/server/internal/scheduler"
+	"github.com/arkeep-io/arkeep/server/internal/staleness"
 )
 
 // PolicyHandler groups all policy-related HTTP handlers.
@@ -71,16 +74,32 @@ type policyResponse struct {
 	HookPreBackup   string `json:"hook_pre_backup"`
 	HookPostBackup  string `json:"hook_post_backup"`
 	ExcludePatterns string `json:"exclude_patterns"`
+	// ExcludeCaches, ExcludeIfPresent (JSON array) and OneFileSystem map to
+	// restic's --exclude-caches, --exclude-if-present and --one-file-system.
+	ExcludeCaches    bool   `json:"exclude_caches"`
+	ExcludeIfPresent string `json:"exclude_if_present"`
+	OneFileSystem    bool   `json:"one_file_system"`
 	// ResumeInterrupted: resume a backup automatically when the agent reconnects
 	// after having disconnected mid-run.
-	ResumeInterrupted bool                        `json:"resume_interrupted"`
-	NotifyOnSuccess   string                      `json:"notify_on_success"`
-	NotifyOnFailure   string                      `json:"notify_on_failure"`
-	HealthcheckURL    string                      `json:"healthcheck_url"`
-	Destinations      []policyDestinationResponse `json:"destinations"`
-	LastRunAt         *string                     `json:"last_run_at"`
-	NextRunAt         *string                     `json:"next_run_at"`
-	CreatedAt         string                      `json:"created_at"`
+	ResumeInterrupted bool   `json:"resume_interrupted"`
+	NotifyOnSuccess   string `json:"notify_on_success"`
+	NotifyOnFailure   string `json:"notify_on_failure"`
+	HealthcheckURL    string `json:"healthcheck_url"`
+	// LimitUploadKiB / LimitDownloadKiB: transfer rate limits of the
+	// policy's backups in KiB/s; 0 keeps the agent's default.
+	LimitUploadKiB   int `json:"limit_upload_kib"`
+	LimitDownloadKiB int `json:"limit_download_kib"`
+	// StaleAfterHours is the staleness alert setting (-1 automatic, 0 off,
+	// else hours), StaleLimitHours the limit in effect in hours (0 when the
+	// policy is not watched) and StaleSince when the current breach was
+	// reported (null if none).
+	StaleAfterHours int                         `json:"stale_after_hours"`
+	StaleLimitHours int                         `json:"stale_limit_hours"`
+	StaleSince      *string                     `json:"stale_since"`
+	Destinations    []policyDestinationResponse `json:"destinations"`
+	LastRunAt       *string                     `json:"last_run_at"`
+	NextRunAt       *string                     `json:"next_run_at"`
+	CreatedAt       string                      `json:"created_at"`
 	// RecentJobs holds the policy's latest backup runs, newest first. Only
 	// the list endpoint fills it; it is omitted elsewhere.
 	RecentJobs []policyRecentJobResponse `json:"recent_jobs,omitempty"`
@@ -133,12 +152,22 @@ func policyToResponse(p *db.Policy, destinations []repositories.PolicyDestinatio
 		HookPreBackup:     p.HookPreBackup,
 		HookPostBackup:    p.HookPostBackup,
 		ExcludePatterns:   p.ExcludePatterns,
+		ExcludeCaches:     p.ExcludeCaches,
+		ExcludeIfPresent:  p.ExcludeIfPresent,
+		OneFileSystem:     p.OneFileSystem,
 		ResumeInterrupted: p.ResumeInterrupted,
 		NotifyOnSuccess:   p.NotifyOnSuccess,
 		NotifyOnFailure:   p.NotifyOnFailure,
 		HealthcheckURL:    p.HealthcheckURL,
+		LimitUploadKiB:    p.LimitUploadKiB,
+		LimitDownloadKiB:  p.LimitDownloadKiB,
+		StaleAfterHours:   p.StaleAfterHours,
+		StaleSince:        formatOptionalTime(p.StaleSince),
 		Destinations:      make([]policyDestinationResponse, len(destinations)),
 		CreatedAt:         p.CreatedAt.UTC().Format(time.RFC3339),
+	}
+	if p.Enabled {
+		resp.StaleLimitHours = hours(staleness.Limit(p.StaleAfterHours, p.Schedule, time.Local, time.Now()))
 	}
 
 	for i, pd := range destinations {
@@ -262,6 +291,10 @@ type createPolicyRequest struct {
 	HookPreBackup          string `json:"hook_pre_backup"`
 	HookPostBackup         string `json:"hook_post_backup"`
 	ExcludePatterns        string `json:"exclude_patterns"` // JSON array
+	// ExcludeCaches and OneFileSystem are optional: omitted means off.
+	ExcludeCaches    bool   `json:"exclude_caches"`
+	ExcludeIfPresent string `json:"exclude_if_present"` // JSON array of "filename[:header]"
+	OneFileSystem    bool   `json:"one_file_system"`
 	// ResumeInterrupted is optional: omitted means enabled, which is the useful
 	// default for the laptop case this exists for.
 	ResumeInterrupted *bool `json:"resume_interrupted"`
@@ -270,8 +303,15 @@ type createPolicyRequest struct {
 	NotifyOnSuccess string `json:"notify_on_success"`
 	NotifyOnFailure string `json:"notify_on_failure"`
 	// HealthcheckURL is an optional Healthchecks.io ping URL (admin only).
-	HealthcheckURL string                    `json:"healthcheck_url"`
-	Destinations   []destinationEntryRequest `json:"destinations"`
+	HealthcheckURL string `json:"healthcheck_url"`
+	// LimitUploadKiB / LimitDownloadKiB are optional transfer rate limits in
+	// KiB/s: omitted or 0 keeps the agent's default.
+	LimitUploadKiB   int `json:"limit_upload_kib"`
+	LimitDownloadKiB int `json:"limit_download_kib"`
+	// StaleAfterHours is optional: omitted means automatic (db.StaleAuto),
+	// derived from the schedule.
+	StaleAfterHours *int                      `json:"stale_after_hours"`
+	Destinations    []destinationEntryRequest `json:"destinations"`
 }
 
 // destinationEntryRequest represents a single destination entry in a create/update request.
@@ -355,10 +395,19 @@ func (h *PolicyHandler) Create(w http.ResponseWriter, r *http.Request) {
 		HookPreBackup:     req.HookPreBackup,
 		HookPostBackup:    req.HookPostBackup,
 		ExcludePatterns:   normalizeJSONArray(req.ExcludePatterns),
+		ExcludeCaches:     req.ExcludeCaches,
+		ExcludeIfPresent:  normalizeJSONArray(req.ExcludeIfPresent),
+		OneFileSystem:     req.OneFileSystem,
 		ResumeInterrupted: req.ResumeInterrupted == nil || *req.ResumeInterrupted,
 		NotifyOnSuccess:   req.NotifyOnSuccess,
 		NotifyOnFailure:   req.NotifyOnFailure,
 		HealthcheckURL:    req.HealthcheckURL,
+		LimitUploadKiB:    req.LimitUploadKiB,
+		LimitDownloadKiB:  req.LimitDownloadKiB,
+		StaleAfterHours:   db.StaleAuto,
+	}
+	if req.StaleAfterHours != nil {
+		policy.StaleAfterHours = *req.StaleAfterHours
 	}
 
 	if err := h.repo.CreateWithDestinations(r.Context(), policy, dests); err != nil {
@@ -499,10 +548,16 @@ type updatePolicyRequest struct {
 	HookPreBackup     *string                   `json:"hook_pre_backup"`
 	HookPostBackup    *string                   `json:"hook_post_backup"`
 	ExcludePatterns   *string                   `json:"exclude_patterns"`
+	ExcludeCaches     *bool                     `json:"exclude_caches"`
+	ExcludeIfPresent  *string                   `json:"exclude_if_present"`
+	OneFileSystem     *bool                     `json:"one_file_system"`
 	ResumeInterrupted *bool                     `json:"resume_interrupted"`
 	NotifyOnSuccess   *string                   `json:"notify_on_success"`
 	NotifyOnFailure   *string                   `json:"notify_on_failure"`
 	HealthcheckURL    *string                   `json:"healthcheck_url"`
+	LimitUploadKiB    *int                      `json:"limit_upload_kib"`
+	LimitDownloadKiB  *int                      `json:"limit_download_kib"`
+	StaleAfterHours   *int                      `json:"stale_after_hours"`
 	Destinations      []destinationEntryRequest `json:"destinations"`
 }
 
@@ -531,6 +586,8 @@ func (h *PolicyHandler) Update(w http.ResponseWriter, r *http.Request) {
 		ErrInternal(w)
 		return
 	}
+
+	watch := policyStaleWatch(policy)
 
 	if req.Name != nil {
 		if *req.Name == "" {
@@ -645,8 +702,42 @@ func (h *PolicyHandler) Update(w http.ResponseWriter, r *http.Request) {
 		}
 		policy.HealthcheckURL = *req.HealthcheckURL
 	}
+	if req.LimitUploadKiB != nil {
+		if err := validateRateLimit(*req.LimitUploadKiB); err != nil {
+			ErrBadRequest(w, "limit_upload_kib: "+err.Error())
+			return
+		}
+		policy.LimitUploadKiB = *req.LimitUploadKiB
+	}
+	if req.LimitDownloadKiB != nil {
+		if err := validateRateLimit(*req.LimitDownloadKiB); err != nil {
+			ErrBadRequest(w, "limit_download_kib: "+err.Error())
+			return
+		}
+		policy.LimitDownloadKiB = *req.LimitDownloadKiB
+	}
 	if req.ExcludePatterns != nil {
 		policy.ExcludePatterns = normalizeJSONArray(*req.ExcludePatterns)
+	}
+	if req.ExcludeCaches != nil {
+		policy.ExcludeCaches = *req.ExcludeCaches
+	}
+	if req.ExcludeIfPresent != nil {
+		if err := validateExcludeIfPresent(*req.ExcludeIfPresent); err != nil {
+			ErrBadRequest(w, "exclude_if_present: "+err.Error())
+			return
+		}
+		policy.ExcludeIfPresent = normalizeJSONArray(*req.ExcludeIfPresent)
+	}
+	if req.OneFileSystem != nil {
+		policy.OneFileSystem = *req.OneFileSystem
+	}
+	if req.StaleAfterHours != nil {
+		if err := validateStaleAfterHours(*req.StaleAfterHours); err != nil {
+			ErrBadRequest(w, "stale_after_hours: "+err.Error())
+			return
+		}
+		policy.StaleAfterHours = *req.StaleAfterHours
 	}
 
 	var dests []db.PolicyDestination // nil leaves the destinations unchanged
@@ -654,6 +745,10 @@ func (h *PolicyHandler) Update(w http.ResponseWriter, r *http.Request) {
 		if dests, ok = h.policyDestinations(w, r, req.Destinations); !ok {
 			return
 		}
+	}
+
+	if policyStaleWatch(policy) != watch {
+		policy.StaleWatchedFrom = new(time.Now().UTC())
 	}
 
 	if err := h.repo.UpdateWithDestinations(r.Context(), policy, dests); err != nil {
@@ -831,6 +926,9 @@ func validateCreatePolicy(req *createPolicyRequest) error {
 	if err := validateHook(req.HookPostBackup); err != nil {
 		return errors.New("hook_post_backup: " + err.Error())
 	}
+	if err := validateExcludeIfPresent(req.ExcludeIfPresent); err != nil {
+		return errors.New("exclude_if_present: " + err.Error())
+	}
 	req.NotifyOnSuccess = cmp.Or(req.NotifyOnSuccess, db.NotifyInherit)
 	if err := validateNotifyOverride(req.NotifyOnSuccess); err != nil {
 		return errors.New("notify_on_success: " + err.Error())
@@ -842,6 +940,51 @@ func validateCreatePolicy(req *createPolicyRequest) error {
 	if req.HealthcheckURL != "" {
 		if err := healthcheck.ValidateURL(req.HealthcheckURL); err != nil {
 			return err
+		}
+	}
+	if err := validateRateLimit(req.LimitUploadKiB); err != nil {
+		return errors.New("limit_upload_kib: " + err.Error())
+	}
+	if err := validateRateLimit(req.LimitDownloadKiB); err != nil {
+		return errors.New("limit_download_kib: " + err.Error())
+	}
+	if req.StaleAfterHours != nil {
+		if err := validateStaleAfterHours(*req.StaleAfterHours); err != nil {
+			return errors.New("stale_after_hours: " + err.Error())
+		}
+	}
+	return nil
+}
+
+// maxRateLimitKiB is the largest transfer rate limit of a policy, in KiB/s
+// (10 GiB/s), the bound the agent applies to its own default
+// (restic.MaxLimitKiB). Mirrored in the GUI as MAX_RATE_LIMIT_KIB.
+const maxRateLimitKiB = 10 * 1024 * 1024
+
+// validateRateLimit checks a policy transfer rate limit in KiB/s: 0 (the
+// agent's default) up to maxRateLimitKiB.
+func validateRateLimit(kib int) error {
+	if kib < 0 || kib > maxRateLimitKiB {
+		return fmt.Errorf("must be between 0 (the agent's default) and %d KiB/s", maxRateLimitKiB)
+	}
+	return nil
+}
+
+// validateExcludeIfPresent checks the exclude_if_present field: empty, or a
+// JSON array of "filename[:header]" entries as restic's --exclude-if-present
+// takes them. restic fails the whole backup on an entry without a file name,
+// so such an entry is refused here rather than on the first run.
+func validateExcludeIfPresent(v string) error {
+	if v == "" {
+		return nil
+	}
+	var entries []string
+	if err := json.Unmarshal([]byte(v), &entries); err != nil {
+		return errors.New("must be a JSON array of strings")
+	}
+	for _, e := range entries {
+		if strings.TrimSpace(e) == "" || strings.HasPrefix(e, ":") {
+			return fmt.Errorf("entry %q has no file name", e)
 		}
 	}
 	return nil

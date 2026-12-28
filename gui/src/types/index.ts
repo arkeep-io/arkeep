@@ -93,12 +93,20 @@ export interface TwoFactorRecoveryCodesResponse {
   recovery_codes: string[]
 }
 
-/** A read-only API token (ADR 0027). The token itself is only returned once, by its creation. */
+/**
+ * What an API token may do (ADR 0030): read makes GET requests with the user
+ * role's rights; operate also runs policies, retention sweeps, checks and
+ * snapshot syncs and cancels jobs; write also changes the configuration. Only
+ * admins hold operate and write.
+ */
+export type ApiTokenScope = 'read' | 'operate' | 'write'
+
+/** An API token (ADR 0027). The token itself is only returned once, by its creation. */
 export interface ApiToken {
   id: string
   name: string
   hint: string // the first characters of the token, e.g. "ark_Ab3x"
-  scope: string // "read"
+  scope: ApiTokenScope
   expires_at: string | null
   last_used_at: string | null
   created_at: string
@@ -165,6 +173,10 @@ export interface Destination {
   // on file, captured when it was imported from a pre-existing repository.
   // Never the password itself — credentials are write-only.
   has_repo_password: boolean
+  // has_maintenance_credentials: true when this destination has a separate
+  // maintenance credential set (ADR 0031): only its maintenance agent then
+  // receives credentials meant to delete. Never the credentials themselves.
+  has_maintenance_credentials: boolean
 
   // Retention (issue #130) — one configuration per destination, applied
   // uniformly to every policy's own snapshot-tag pool here.
@@ -186,6 +198,19 @@ export interface Destination {
   // configuration to inherit unambiguously. Cleared once an admin explicitly
   // saves retention config for this destination.
   retention_needs_review: boolean
+  // Retention scope (issue #559): 'policies' sweeps only the snapshots of
+  // the attached policies; 'repository' also sweeps every other snapshot of
+  // the repository (imported ones, those of detached policies) in one more
+  // pass, grouped by retention_group_by and narrowed by retention_hosts and
+  // retention_tags (empty for every snapshot). Changed through
+  // PUT /destinations/{id}/retention-scope only.
+  retention_scope: RetentionScope
+  retention_group_by: RetentionGroupBy
+  retention_hosts: string[]
+  retention_tags: string[]
+  // repository_retention_available: the maintenance agent runs the
+  // repository-wide pass and its preview.
+  repository_retention_available: boolean
 
   // Integrity check (issue #307) — restic check on its own schedule, run by
   // retention_agent_id, the destination's maintenance agent.
@@ -198,6 +223,17 @@ export interface Destination {
   last_check_at: string // RFC3339, '' if never
   last_check_status: '' | 'succeeded' | 'failed'
   last_check_job_id: string
+  // Staleness alerts of retention and the check (-1 automatic, 0 off, else
+  // hours), the limits in effect (0 = not watched) and the current breaches
+  // ('' if none). The Healthchecks.io ping URLs are '' for non-admins.
+  retention_stale_after_hours: number
+  retention_stale_limit_hours: number
+  retention_stale_since: string
+  check_stale_after_hours: number
+  check_stale_limit_hours: number
+  check_stale_since: string
+  retention_healthcheck_url: string
+  check_healthcheck_url: string
   // policy_count: how many live policies write to this destination — backs
   // the "already used by N other policies" notice in the policy editor's
   // destination picker.
@@ -212,6 +248,55 @@ export interface Destination {
   maintenance: DestinationMaintenance | null
   // repair_available: the maintenance agent reported that it can run repairs.
   repair_available: boolean
+}
+
+export type RetentionScope = 'policies' | 'repository'
+export type RetentionGroupBy = 'host,paths,tags' | 'host,paths'
+
+// Body of PUT /destinations/{id}/retention-scope and, without scope and
+// confirm, of POST /destinations/{id}/retention-scope/preview. confirm: the
+// destination's name, required to switch to the repository scope.
+export interface RetentionScopeRequest {
+  scope?: RetentionScope
+  group_by?: RetentionGroupBy
+  hosts?: string[]
+  tags?: string[]
+  confirm?: string
+}
+
+// One snapshot the repository-wide pass would remove. policy_snapshot: an
+// Arkeep policy made it (it carries a "policy:" tag).
+export interface RetentionPreviewSnapshot {
+  id: string
+  time: string
+  hostname: string
+  paths: string[]
+  tags: string[]
+  policy_snapshot: boolean
+}
+
+// One group restic applies the keep rules to.
+export interface RetentionPreviewGroup {
+  host: string
+  paths: string[]
+  tags: string[]
+  keep_count: number
+  remove_count: number
+  remove_policy_count: number
+  remove: RetentionPreviewSnapshot[]
+}
+
+// What the repository-wide pass would do now. The counts are complete;
+// truncated: the agent listed only part of the snapshots to remove.
+export interface RetentionPreview {
+  group_by: RetentionGroupBy
+  hosts: string[]
+  tags: string[]
+  keep_count: number
+  remove_count: number
+  remove_policy_count: number
+  truncated: boolean
+  groups: RetentionPreviewGroup[]
 }
 
 export interface DestinationMaintenance {
@@ -255,6 +340,11 @@ export interface Policy {
   hook_pre_backup: string   // JSON string or empty
   hook_post_backup: string  // JSON string or empty
   exclude_patterns: string  // JSON array string or empty
+  // restic --exclude-caches, --exclude-if-present (JSON array of
+  // "filename[:header]") and --one-file-system.
+  exclude_caches: boolean
+  exclude_if_present: string
+  one_file_system: boolean
   enabled: boolean
   // resume_interrupted: re-run a backup automatically when the agent reconnects
   // after having disconnected mid-run.
@@ -265,6 +355,16 @@ export interface Policy {
   notify_on_failure: NotifyOverride
   // Healthchecks.io ping URL; empty = no pings. Only admins may change it.
   healthcheck_url: string
+  // Transfer rate limits of the policy's backups in KiB/s (restic
+  // --limit-upload / --limit-download); 0 = the agent's default.
+  limit_upload_kib: number
+  limit_download_kib: number
+  // Staleness alert: -1 automatic (from the schedule), 0 off, else hours.
+  // stale_limit_hours is the limit in effect (0 = not watched) and
+  // stale_since when the current breach was reported (null if none).
+  stale_after_hours: number
+  stale_limit_hours: number
+  stale_since: string | null
   destinations: PolicyDestination[]
   last_run_at: string | null
   next_run_at: string | null
@@ -457,7 +557,7 @@ export interface SnapshotSummary {
 // GET /api/v1/notifications.
 export interface Notification {
   id: string
-  type: string       // "job_success" | "job_failure" | "agent_offline"
+  type: string       // "job_success" | "job_failure" | "agent_offline" | "policy_stale" | ...
   title: string
   body: string
   payload: string    // JSON string with extra event context
@@ -716,6 +816,9 @@ export interface AuditLog {
   details: Record<string, unknown>
   ip_address: string
   created_at: string
+  // The API token the request was made with; null and '' for a session.
+  api_token_id: string | null
+  api_token_name: string
 }
 
 // Standard response envelope returned by all server endpoints via Ok()

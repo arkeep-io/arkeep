@@ -7,20 +7,21 @@ const en = {
     title: "API Tokens",
     page: {
       description:
-        "Read-only tokens that users created on their profile for programs that read Arkeep, such as a Home Assistant integration. A token sees what the user role sees and never changes anything. Revoking one stops it at once.",
+        "Tokens that users created on their profile for programs that use Arkeep, such as a Home Assistant integration or an Ansible playbook. A read token sees what the user role sees and never changes anything; operate and write tokens, which only admins hold, can start jobs or change the configuration. Revoking one stops it at once.",
       colUser: "User",
       colToken: "Token",
       empty: "No API tokens.",
     },
     section: {
       description:
-        "Read-only tokens for programs that read Arkeep on your behalf, such as a Home Assistant integration. A token sees what the user role sees and never changes anything.",
+        "Tokens for programs that use Arkeep on your behalf, such as a Home Assistant integration or an Ansible playbook. Each token has a scope that says what it may do.",
       empty: "You have no API tokens.",
       create: "Create token",
     },
     colCreated: "Created",
     colLastUsed: "Last used",
     colExpires: "Expires",
+    colScope: "Scope",
     never: "Never",
     neverLower: "never",
     expiredPrefix: "Expired ",
@@ -34,6 +35,19 @@ const en = {
     revokeTitle: "Revoke API token?",
     revokeBodyOf: " of {email}",
     revokeBodyAfter: "stops working at once. Programs that use it will no longer reach Arkeep.",
+    scope: {
+      label: "Scope",
+      read: "Read",
+      operate: "Operate",
+      write: "Write",
+      help: {
+        read: "Reads agents, destinations, policies, jobs and snapshots, with the rights of the user role. It cannot change anything or start a job.",
+        operate: "Reads what you can read, and runs policies, retention sweeps, checks and snapshot syncs, and cancels jobs. It cannot change the configuration.",
+        write: "Reads and changes agents, destinations, policies, snapshots and settings, as you can. Keep it as safe as an admin password.",
+      },
+      sessionOnly: "No token can manage users, passwords, two-factor authentication, API tokens, OIDC or SMTP.",
+      readOnlyRole: "Your role can create read tokens only.",
+    },
     expiry: {
       days: "{n} days",
       oneYear: "1 year",
@@ -42,7 +56,7 @@ const en = {
     create: {
       title: "Create an API token",
       description:
-        "The token can read agents, destinations, policies, jobs and snapshots. It cannot change anything, start a job or manage tokens.",
+        "Choose what the token may do. You can revoke it at any time.",
       namePlaceholder: "Home Assistant",
       expiryLabel: "Expiry",
       expiresOn: "The token will expire on {date}.",
@@ -195,10 +209,109 @@ const en = {
       },
     },
   },
+  retentionScope: {
+    title: 'Retention Scope',
+    badge: {
+      policies: 'Policy snapshots',
+      repository: 'Whole repository',
+    },
+    current: {
+      policies:
+        'Retention sweeps forget only the snapshots of the policies attached to this destination. Snapshots imported with the repository, and those of policies no longer attached, are never removed.',
+      repository:
+        'Retention sweeps also forget the other snapshots of the repository, grouped by {groupBy}, with the same keep rules.',
+      hosts: 'Only hosts: {hosts}.',
+      tags: 'Only tags: {tags}.',
+    },
+    help:
+      'Bring imported and other snapshots under retention: after the policy snapshots, each sweep runs one more forget over the whole repository with this destination\'s keep rules. Run a preview first to see what it would remove.',
+    groupByLabel: 'Group snapshots by',
+    groupBy: {
+      hostPathsTags: {
+        label: 'Host, paths and tags',
+        description:
+          'Snapshots with different tags age out separately. Never removes a policy snapshot that the policy sweep keeps.',
+      },
+      hostPaths: {
+        label: 'Host and paths',
+        description:
+          'Imported history joins the timeline of a policy backing up the same paths on the same host, and ages out as new snapshots arrive. Two policies with the same host and paths are also merged.',
+      },
+    },
+    hosts: 'Hosts',
+    tags: 'Tags',
+    noFilter: 'Leave both empty to cover every snapshot of the repository.',
+    runPreview: 'Preview',
+    enableEllipsis: 'Enable…',
+    saveEllipsis: 'Save…',
+    backToPolicies: 'Back to policy snapshots only',
+    previewHint: 'Run a preview of these settings first.',
+    summary: 'Would remove {remove} snapshot(s) and keep {keep}, in {groups} group(s).',
+    summaryPolicy: '{n} of the snapshots to remove were made by an Arkeep policy.',
+    colHost: 'Host',
+    colPaths: 'Paths',
+    colTags: 'Tags',
+    colKeep: 'Keep',
+    colRemove: 'Remove',
+    toRemove: 'Snapshots to remove, oldest first',
+    policySnapshot: 'Policy',
+    more: 'and {n} more',
+    previewFailed: 'The preview failed',
+    saveFailed: 'Failed to change the retention scope',
+    blocked: {
+      noAgent: 'Assign a maintenance agent to this destination first.',
+      agentUnsupported: 'The maintenance agent {name} does not support repository-wide retention. Update it first.',
+    },
+    confirm: {
+      title: 'Let retention forget snapshots of the whole repository?',
+      body:
+        'From the next sweep on, {remove} snapshot(s) of the preview will be removed for good, and later snapshots will age out by the same rules. Imported snapshots cannot be imported again once forgotten.',
+      apply: 'Enable',
+    },
+    confirmNameBefore: 'Type ',
+    confirmNameAfter: ' to confirm',
+    confirmNameMismatch: 'Type the destination name exactly',
+    validation: {
+      tooMany: 'At most {limit} {what} filters',
+      invalid: 'Invalid {what} "{value}": {rule}',
+      duplicate: 'Duplicate {what} "{value}"',
+      what: {
+        host: 'host',
+        tag: 'tag',
+      },
+      rule: {
+        host: "letters, digits, '.', '_' and '-', starting with a letter or digit",
+        tag: "letters, digits and '.', '_', ':', {'@'}, '+', '=', '-', starting with a letter or digit",
+      },
+    },
+  },
   cron: {
     every: 'Every {duration}',
     zoneSuffix: ' ({zone})',
     invalid: 'Not a valid cron expression',
+  },
+  bulk: {
+    more: 'More',
+    actions: 'Bulk actions',
+    selected: '{n} selected',
+    clear: 'Clear selection',
+    selectAll: 'Select every row of this page',
+    selectRow: 'Select {name}',
+    enable: 'Enable',
+    disable: 'Disable',
+    succeeded: '{n} succeeded',
+    failed: '{n} failed',
+    failure: '{name}: {error}',
+    dismiss: 'Dismiss',
+    failedFallback: 'Failed',
+  },
+  staleAlert: {
+    auto: 'Automatic',
+    custom: 'Custom',
+    off: 'Off',
+    hours: 'hours',
+    hoursLabel: 'Hours',
+    currentLimit: 'Currently {hours} hours, from the schedule.',
   },
   common: {
     save: 'Save',
@@ -585,6 +698,9 @@ const en = {
     duplicate: 'Duplicate',
 
     showing: 'Showing {from}–{to} of {total} policies',
+    bulkDeleteTitle: 'Delete {n} policy? | Delete {n} policies?',
+    bulkDeleteBody:
+      'Their stored repository passwords are erased and their scheduled runs removed. Their existing snapshots stay listed, and the backup data on the storage is not touched. This action cannot be undone.',
     deleteTitle: 'Delete policy?',
     deleteBody:
       '{name} will be deleted and its stored repository password erased. All scheduled runs for this policy will be removed. Its existing snapshots stay listed, and the backup data on the storage is not touched. This action cannot be undone.',
@@ -663,7 +779,6 @@ const en = {
     notScheduled: 'Not scheduled',
     repoSize: 'Repo Size',
     retentionSchedule: 'Retention Schedule',
-    inMaintenance: 'In maintenance',
     created: 'Created',
     retention: 'Retention',
     appendOnlyWarning:
@@ -679,6 +794,18 @@ const en = {
     retentionMonthly: 'Monthly',
     retentionYearly: 'Yearly',
     agent: 'Agent: {name}',
+    deleteRights: 'Delete Rights',
+    deleteRightsNone: 'No agent: Arkeep never deletes snapshots from an append-only destination.',
+    deleteRightsMaintenance:
+      'Only {name}, the maintenance agent, receives the maintenance credentials. Backups and restores receive the destination credentials.',
+    deleteRightsMaintenanceNoAgent:
+      'Only the maintenance agent receives the maintenance credentials, and none is assigned yet. Backups and restores receive the destination credentials.',
+    deleteRightsShared:
+      'Every agent that backs up here receives the same credentials. If they can delete, any of those hosts can delete this repository. Edit the destination to add maintenance credentials.',
+    deleteRightsStorage:
+      'Every agent that backs up here uses the same access, so the storage itself decides who can delete (file permissions, the SFTP server).',
+    deleteRightsRclone:
+      "Each agent uses the remote from its own rclone.conf: give the backup hosts a key that cannot delete, and the maintenance agent a full one.",
     integrityCheck: 'Integrity Check',
     checksDisabled: 'Scheduled integrity checks are disabled for this destination.',
     depth: 'Depth',
@@ -769,6 +896,8 @@ const en = {
     },
     cronExpression: 'Cron Expression',
     destinations: 'Destinations',
+    localElsewhere:
+      'This local path was set up for {agent}. This policy\'s agent will write to the same path on its own machine, unless it is a network share mounted on both. To store backups on {agent}, use an SFTP or REST destination.',
     destinationsHelp: 'Select where to store backups. Use ↑↓ to set the priority order.',
     searchDestinations: 'Search destinations…',
     noMatchingDestinations: 'No destinations match your search.',
@@ -803,14 +932,32 @@ const en = {
     excludePatterns: 'Exclude Patterns',
     excludeHelp:
       'One pattern per line. Passed as --exclude to restic. Supports glob syntax (e.g. *.log, **/.cache). Lines starting with # are ignored.',
+    excludeIfPresent: 'Exclude directories containing',
+    excludeIfPresentHelp:
+      'One file name per line (e.g. .nobackup): a directory holding such a file is skipped. Add :text after the name to skip only when the file starts with that text. Passed as --exclude-if-present to restic. Lines starting with # are ignored.',
+    excludeCaches: 'Exclude cache directories',
+    excludeCachesHelp:
+      'Skip directories marked as caches with a CACHEDIR.TAG file, as browsers, build tools and package managers do. Passed as --exclude-caches to restic.',
+    oneFileSystem: 'Stay on one file system',
+    oneFileSystemHelp:
+      'Do not descend into other file systems mounted below the sources, such as network shares or removable disks. Passed as --one-file-system to restic. Not supported on Windows, where it is ignored.',
     resumeInterrupted: 'Resume interrupted backups',
     resumeHelp:
       'If the agent disconnects mid-backup — a laptop going to sleep or losing power — run it again as soon as the agent reconnects, instead of waiting for the next scheduled time. Restic keeps whatever was already uploaded, so the retry only transfers what is missing.',
+    bandwidth: 'Bandwidth limits',
+    bandwidthHelp:
+      "Cap how fast this policy's backups upload and download, so they do not take the whole link. 0 uses the agent's default limit (ARKEEP_LIMIT_UPLOAD and ARKEEP_LIMIT_DOWNLOAD on the agent), which is none unless it is set. Passed to restic as --limit-upload and --limit-download.",
+    uploadLimit: 'Upload limit',
+    downloadLimit: 'Download limit',
+    rateUnit: '{unit}/s',
     notifications: 'Notifications',
     notificationsHelp:
       "Overrides the event toggles in Settings → Notifications (email, webhook and notification providers) for this policy's jobs.",
     onSuccess: 'On success',
     onFailure: 'On failure',
+    staleAlert: 'Overdue alert',
+    staleAlertHelp:
+      'Notify the admins once when no backup of this policy has succeeded for longer than this, and again when one does. Automatic allows twice the longest gap between scheduled runs.',
     healthchecks: 'Healthchecks.io',
     healthchecksHelp:
       'Ping URL of a Healthchecks check. Each backup pings /start, the URL itself on success and /fail on failure, with the job ID as run ID — so a backup that never runs raises an alert too. Leave empty to disable.',
@@ -853,6 +1000,7 @@ const en = {
       httpUrl: 'Must be an http(s) URL',
       volumeRequired: 'Select at least one volume or enter its name',
       repositoryPasswordMin: 'Repository password must be at least {min} characters',
+      excludeIfPresentName: 'Each line needs a file name before ":"',
     },
   },
   destinationSheet: {
@@ -958,6 +1106,17 @@ const en = {
     maintenanceAgent: 'Maintenance Agent',
     maintenanceAgentHelp:
       'Which connected agent runs retention sweeps and integrity checks for this destination. It must be able to reach the repository.',
+    maintenanceCredentials: 'Maintenance credentials',
+    maintenanceCredentialsHelp:
+      'Only the maintenance agent receives these, for retention sweeps, integrity checks and repairs. Backups, restores and browsing keep the credentials above, which can then be credentials that cannot delete.',
+    maintenanceCredentialsStored: 'Maintenance credentials are stored. Leave the fields blank to keep them.',
+    maintenanceUrl: 'Maintenance server URL',
+    maintenanceUrlHelp:
+      'A rest-server on the same repository without --append-only, used by the maintenance agent only. Leave blank to use the URL above.',
+    removeMaintenanceCredentials: 'Remove maintenance credentials',
+    removeMaintenanceCredentialsHelp: 'Every job then uses the credentials above again.',
+    backupCanDeleteWarning:
+      'Every agent that backs up here receives the credentials above. If they can delete, any of those hosts can delete this repository. Give them credentials that can only add (and remove lock files under locks/), and enter the full ones here.',
     enabled: 'Enabled',
     enabledHelp:
       'Disabled destinations are skipped by backups, snapshot sync and scheduled retention and checks.',
@@ -977,6 +1136,18 @@ const en = {
     cancel: 'Cancel',
     cloneName: 'Copy of {name}',
     submitFailed: 'An error occurred',
+    retentionStaleAlert: 'Retention overdue alert',
+    retentionStaleAlertHelp:
+      'Notify the admins once when no retention sweep has succeeded for longer than this, and again when one does. Automatic allows twice the longest gap between scheduled sweeps.',
+    retentionHealthchecks: 'Retention Healthchecks.io ping URL',
+    retentionHealthchecksHelp:
+      'Each retention sweep pings /start, the URL itself on success and /fail on failure or when a scheduled sweep cannot start. Leave empty to disable.',
+    checkStaleAlert: 'Integrity check overdue alert',
+    checkStaleAlertHelp:
+      'Notify the admins once when no integrity check has succeeded for longer than this, and again when one does. Automatic allows twice the longest gap between scheduled checks.',
+    checkHealthchecks: 'Integrity check Healthchecks.io ping URL',
+    checkHealthchecksHelp:
+      'Each integrity check pings /start, the URL itself on success and /fail on failure or when a scheduled check cannot start. Leave empty to disable.',
     validation: {
       pathRequired: 'Path is required',
       bucketRequired: 'Bucket is required',
@@ -991,6 +1162,8 @@ const en = {
       accessKeyRequired: 'Access key is required',
       secretKeyRequired: 'Secret key is required',
       passwordOrKey: 'Enter a password or a private key',
+      maintenanceSameIdentity: 'Use another key or user than the backup credentials',
+      maintenanceUserOrUrl: 'Enter a username or a server URL',
       scheduleRequired: 'A schedule is required.',
       keepRequired: 'Set at least one keep value above 0.',
       agentRequired: 'An agent is required to run retention sweeps and integrity checks.',
@@ -1028,6 +1201,9 @@ const en = {
     details: 'Details',
     restore: 'Restore',
     showing: 'Showing {from}–{to} of {total} snapshots',
+    bulkDeleteTitle: 'Delete {n} snapshot? | Delete {n} snapshots?',
+    bulkDeleteBody:
+      "They will be removed from Arkeep's list. Their data stays in the repository, and the next snapshot sync adds them back as imported. To delete snapshots from the repository, use retention.",
     deleteTitle: 'Delete snapshot?',
     deleteBody:
       "Snapshot {id} will be removed from Arkeep's list. Its data stays in the repository, and the next snapshot sync adds it back as imported. To delete snapshots from the repository, use retention.",
@@ -1237,6 +1413,9 @@ const en = {
     cancel: 'Cancel',
   },
   jobs: {
+    bulkCancelTitle: 'Cancel {n} job? | Cancel {n} jobs?',
+    bulkCancelBody:
+      'Running jobs are stopped on their agent; pending and waiting jobs are cancelled before they start. A cancelled backup leaves no new snapshot.',
     title: 'Jobs',
     subtitle: 'Recent backup executions across all policies.',
     allStatuses: 'All statuses',
@@ -1703,6 +1882,7 @@ const en = {
     colAction: 'Action',
     colResource: 'Resource',
     colIp: 'IP',
+    viaToken: 'via API token {name}',
     empty: 'No audit events yet',
     emptyDetail: 'Admin actions will be recorded here automatically.',
     pageOf: 'Page {page} of {total}',

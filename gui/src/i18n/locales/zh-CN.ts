@@ -7,20 +7,21 @@ const zhCN: MessageSchema = {
     title: "API 令牌",
     page: {
       description:
-        "用户在个人资料中为读取 Arkeep 的程序（例如 Home Assistant 集成）创建的只读令牌。令牌只能看到普通用户可见的内容，且无法更改任何东西。撤销后立即失效。",
+        "用户在个人资料中为使用 Arkeep 的程序（例如 Home Assistant 集成或 Ansible playbook）创建的令牌。只读令牌只能看到普通用户可见的内容，且无法更改任何东西；只有管理员能持有的操作和写入令牌可以启动任务或更改配置。撤销后立即失效。",
       colUser: "用户",
       colToken: "令牌",
       empty: "没有 API 令牌。",
     },
     section: {
       description:
-        "供代表你读取 Arkeep 的程序（例如 Home Assistant 集成）使用的只读令牌。令牌只能看到普通用户可见的内容，且无法更改任何东西。",
+        "供代表你使用 Arkeep 的程序（例如 Home Assistant 集成或 Ansible playbook）使用的令牌。每个令牌都有一个范围，决定它可以做什么。",
       empty: "你还没有 API 令牌。",
       create: "创建令牌",
     },
     colCreated: "创建时间",
     colLastUsed: "最后使用",
     colExpires: "过期时间",
+    colScope: "范围",
     never: "从未",
     neverLower: "从未",
     expiredPrefix: "已过期 ",
@@ -34,6 +35,19 @@ const zhCN: MessageSchema = {
     revokeTitle: "撤销 API 令牌？",
     revokeBodyOf: "（{email}）",
     revokeBodyAfter: "将立即失效。使用它的程序将无法再访问 Arkeep。",
+    scope: {
+      label: "范围",
+      read: "只读",
+      operate: "操作",
+      write: "写入",
+      help: {
+        read: "以普通用户角色的权限读取代理、目标存储、策略、任务和快照。它不能更改任何内容，也不能启动任务。",
+        operate: "可以读取你能读取的内容，并运行策略、保留清理、检查和快照同步，以及取消任务。它不能更改配置。",
+        write: "可以像你一样读取和更改代理、目标存储、策略、快照和设置。请像保管管理员密码一样保管它。",
+      },
+      sessionOnly: "任何令牌都不能管理用户、密码、双因素认证、API 令牌、OIDC 或 SMTP。",
+      readOnlyRole: "你的角色只能创建只读令牌。",
+    },
     expiry: {
       days: "{n} 天",
       oneYear: "1 年",
@@ -42,7 +56,7 @@ const zhCN: MessageSchema = {
     create: {
       title: "创建 API 令牌",
       description:
-        "该令牌可以读取代理、目标存储、策略、任务和快照。它不能更改任何内容、启动任务或管理令牌。",
+        "选择该令牌可以做什么。你可以随时撤销它。",
       namePlaceholder: "Home Assistant",
       expiryLabel: "有效期",
       expiresOn: "令牌将于 {date} 过期。",
@@ -189,10 +203,108 @@ const zhCN: MessageSchema = {
       },
     },
   },
+  retentionScope: {
+    title: '保留范围',
+    badge: {
+      policies: '策略快照',
+      repository: '整个仓库',
+    },
+    current: {
+      policies:
+        '保留清理只会删除附加到此目标的策略所产生的快照。随仓库导入的快照，以及已不再附加的策略的快照，永远不会被删除。',
+      repository:
+        '保留清理还会按相同的保留规则删除仓库中的其他快照，按 {groupBy} 分组。',
+      hosts: '仅限主机：{hosts}。',
+      tags: '仅限标签：{tags}。',
+    },
+    help:
+      '将导入的快照和其他快照纳入保留：在策略快照之后，每次清理都会使用此目标的保留规则对整个仓库再运行一次 forget。请先运行预览，查看将会删除哪些快照。',
+    groupByLabel: '快照分组方式',
+    groupBy: {
+      hostPathsTags: {
+        label: '主机、路径和标签',
+        description: '标签不同的快照分别过期。绝不会删除策略清理所保留的策略快照。',
+      },
+      hostPaths: {
+        label: '主机和路径',
+        description:
+          '导入的历史会并入在同一主机上备份相同路径的策略的时间线，并随着新快照的到来而过期。主机和路径相同的两个策略也会被合并。',
+      },
+    },
+    hosts: '主机',
+    tags: '标签',
+    noFilter: '两者都留空则涵盖仓库中的所有快照。',
+    runPreview: '预览',
+    enableEllipsis: '启用…',
+    saveEllipsis: '保存…',
+    backToPolicies: '恢复为仅策略快照',
+    previewHint: '请先预览这些设置。',
+    summary: '将删除 {remove} 个快照并保留 {keep} 个，共 {groups} 组。',
+    summaryPolicy: '待删除的快照中有 {n} 个由 Arkeep 策略创建。',
+    colHost: '主机',
+    colPaths: '路径',
+    colTags: '标签',
+    colKeep: '保留',
+    colRemove: '删除',
+    toRemove: '待删除的快照（从最旧开始）',
+    policySnapshot: '策略',
+    more: '另有 {n} 个',
+    previewFailed: '预览失败',
+    saveFailed: '更改保留范围失败',
+    blocked: {
+      noAgent: '请先为此目标指定维护代理。',
+      agentUnsupported: '维护代理 {name} 不支持整个仓库范围的保留。请先更新它。',
+    },
+    confirm: {
+      title: '允许保留清理删除整个仓库中的快照？',
+      body:
+        '从下一次清理开始，预览中的 {remove} 个快照将被永久删除，之后的快照也将按相同规则过期。导入的快照一旦被删除，就无法再次导入。',
+      apply: '启用',
+    },
+    confirmNameBefore: '输入 ',
+    confirmNameAfter: ' 以确认',
+    confirmNameMismatch: '请准确输入目标名称',
+    validation: {
+      tooMany: '最多 {limit} 个{what}筛选条件',
+      invalid: '{what}“{value}”无效：{rule}',
+      duplicate: '{what}“{value}”重复',
+      what: {
+        host: '主机',
+        tag: '标签',
+      },
+      rule: {
+        host: "字母、数字、'.'、'_' 和 '-'，且以字母或数字开头",
+        tag: "字母、数字以及 '.'、'_'、':'、{'@'}、'+'、'='、'-'，且以字母或数字开头",
+      },
+    },
+  },
   cron: {
     every: '每 {duration}',
     zoneSuffix: '（{zone}）',
     invalid: '不是有效的 cron 表达式',
+  },
+  bulk: {
+    more: '更多',
+    actions: '批量操作',
+    selected: '已选择 {n} 项',
+    clear: '清除选择',
+    selectAll: '选择本页所有行',
+    selectRow: '选择 {name}',
+    enable: '启用',
+    disable: '禁用',
+    succeeded: '{n} 项成功',
+    failed: '{n} 项失败',
+    failure: '{name}：{error}',
+    dismiss: '关闭',
+    failedFallback: '失败',
+  },
+  staleAlert: {
+    auto: '自动',
+    custom: '自定义',
+    off: '关闭',
+    hours: '小时',
+    hoursLabel: '小时数',
+    currentLimit: '当前为 {hours} 小时，根据计划计算。',
   },
   common: {
     save: '保存',
@@ -570,6 +682,8 @@ const zhCN: MessageSchema = {
     enableToRun: '启用策略后才能运行备份。',
     duplicate: '复制',
     showing: '显示第 {from}–{to} 个，共 {total} 个策略',
+    bulkDeleteTitle: '删除 {n} 个策略？',
+    bulkDeleteBody: '将清除它们保存的仓库密码并移除计划运行。已有快照仍会列出，存储上的备份数据不受影响。此操作无法撤销。',
     deleteTitle: '删除策略？',
     deleteBody:
       '{name} 将被删除，其保存的仓库密码也会被清除。此策略的所有计划运行都会被移除。现有快照仍会保留，存储上的备份数据不会被改动。此操作无法撤销。',
@@ -648,7 +762,6 @@ const zhCN: MessageSchema = {
     notScheduled: '未计划',
     repoSize: '仓库大小',
     retentionSchedule: '保留计划',
-    inMaintenance: '维护中',
     created: '创建时间',
     retention: '保留规则',
     appendOnlyWarning:
@@ -677,6 +790,14 @@ const zhCN: MessageSchema = {
     viewJob: '查看任务',
     neverRun: '从未运行',
     noMaintenanceAgent: '未分配维护代理，因此无法运行计划检查。请编辑目标存储并选择一个维护代理。',
+    deleteRights: '删除权限',
+    deleteRightsNone: '没有代理：Arkeep 从不删除仅追加目标存储中的快照。',
+    deleteRightsMaintenance: '只有维护代理 {name} 会收到维护凭据。备份和恢复使用目标存储凭据。',
+    deleteRightsMaintenanceNoAgent: '只有维护代理会收到维护凭据，但尚未分配维护代理。备份和恢复使用目标存储凭据。',
+    deleteRightsShared:
+      '每个备份到此处的代理都会收到相同的凭据。如果这些凭据可以删除，其中任何一台主机都能删除此仓库。请编辑目标存储并添加维护凭据。',
+    deleteRightsStorage: '每个备份到此处的代理使用相同的访问方式，因此由存储本身决定谁可以删除（文件权限、SFTP 服务器）。',
+    deleteRightsRclone: '每个代理使用其自身 rclone.conf 中的远程：为备份主机配置无法删除的密钥，为维护代理配置完整权限的密钥。',
     recentJobs: '最近任务',
     colType: '类型',
     colStatus: '状态',
@@ -752,6 +873,8 @@ const zhCN: MessageSchema = {
     },
     cronExpression: 'Cron 表达式',
     destinations: '目标存储',
+    localElsewhere:
+      '此本地路径是为 {agent} 设置的。除非它是两台机器都挂载的网络共享，否则此策略的代理会写入其自身机器上的相同路径。要将备份存储到 {agent}，请使用 SFTP 或 REST 目标存储。',
     destinationsHelp: '选择备份的存储位置。使用 ↑↓ 调整优先级顺序。',
     searchDestinations: '搜索目标存储…',
     noMatchingDestinations: '没有匹配的目标存储。',
@@ -783,13 +906,31 @@ const zhCN: MessageSchema = {
     excludePatterns: '排除规则',
     excludeHelp:
       '每行一个规则。将作为 --exclude 传给 restic。支持 glob 语法（例如 *.log、**/.cache）。以 # 开头的行会被忽略。',
+    excludeIfPresent: '排除包含以下文件的目录',
+    excludeIfPresentHelp:
+      '每行一个文件名（例如 .nobackup）：包含此类文件的目录会被跳过。在文件名后添加 :文本，则仅在文件以该文本开头时跳过。将作为 --exclude-if-present 传给 restic。以 # 开头的行会被忽略。',
+    excludeCaches: '排除缓存目录',
+    excludeCachesHelp:
+      '跳过带有 CACHEDIR.TAG 文件标记的缓存目录（浏览器、构建工具和包管理器会创建此类文件）。将作为 --exclude-caches 传给 restic。',
+    oneFileSystem: '仅限单一文件系统',
+    oneFileSystemHelp:
+      '不进入挂载在备份源下的其他文件系统，例如网络共享或移动磁盘。将作为 --one-file-system 传给 restic。Windows 不支持此选项，将被忽略。',
     resumeInterrupted: '恢复中断的备份',
     resumeHelp:
       '如果代理在备份过程中断开（例如笔记本休眠或断电），在代理重新连接后立即重试，而不是等到下一个计划时间。Restic 会保留已上传的内容，因此重试只传输缺失部分。',
+    bandwidth: '带宽限制',
+    bandwidthHelp:
+      '限制此策略备份的上传和下载速度，避免占满整个网络链路。0 表示使用代理的默认限制（代理上的 ARKEEP_LIMIT_UPLOAD 和 ARKEEP_LIMIT_DOWNLOAD），未设置时不限速。将作为 --limit-upload 和 --limit-download 传给 restic。',
+    uploadLimit: '上传限制',
+    downloadLimit: '下载限制',
+    rateUnit: '{unit}/s',
     notifications: '通知',
     notificationsHelp: '覆盖“设置 → 通知”中针对此策略任务的事件开关（邮件、Webhook 和通知渠道）。',
     onSuccess: '成功时',
     onFailure: '失败时',
+    staleAlert: '逾期告警',
+    staleAlertHelp:
+      '当此策略的备份超过该时长未成功时通知管理员一次，恢复成功后再通知一次。自动模式允许的时长为计划运行最长间隔的两倍。',
     healthchecks: 'Healthchecks.io',
     healthchecksHelp:
       'Healthchecks 检查的 Ping URL。每次备份会 Ping /start、成功时 Ping 该 URL 本身、失败时 Ping /fail，并以任务 ID 作为运行 ID — 因此完全未运行的备份也会触发告警。留空表示禁用。',
@@ -831,6 +972,7 @@ const zhCN: MessageSchema = {
       httpUrl: '必须是 http(s) URL',
       volumeRequired: '请至少选择一个卷或输入其名称',
       repositoryPasswordMin: '仓库密码长度至少为 {min} 个字符',
+      excludeIfPresentName: '每行在“:”之前需要有文件名',
     },
   },
   destinationSheet: {
@@ -929,6 +1071,16 @@ const zhCN: MessageSchema = {
     dataPercent: '每次运行读取的数据比例（%）',
     maintenanceAgent: '维护代理',
     maintenanceAgentHelp: '由哪个已连接的代理为此目标存储运行保留清理和完整性检查。该代理必须能访问仓库。',
+    maintenanceCredentials: '维护凭据',
+    maintenanceCredentialsHelp:
+      '只有维护代理会收到这些凭据，用于保留清理、完整性检查和修复。备份、恢复和浏览仍使用上面的凭据，因此上面的凭据可以是没有删除权限的凭据。',
+    maintenanceCredentialsStored: '已保存维护凭据。留空则保留现有凭据。',
+    maintenanceUrl: '维护服务器 URL',
+    maintenanceUrlHelp: '同一仓库上未使用 --append-only 的 rest-server，仅供维护代理使用。留空则使用上面的 URL。',
+    removeMaintenanceCredentials: '删除维护凭据',
+    removeMaintenanceCredentialsHelp: '之后所有任务都会重新使用上面的凭据。',
+    backupCanDeleteWarning:
+      '每个备份到此处的代理都会收到上面的凭据。如果这些凭据可以删除，其中任何一台主机都能删除此仓库。请为它们提供只能添加的凭据（以及删除 locks/ 下锁文件的权限），并在此处填写完整权限的凭据。',
     enabled: '启用',
     enabledHelp: '禁用的目标存储会被备份、快照同步以及计划保留清理和检查跳过。',
     importRepository: '导入现有仓库',
@@ -946,6 +1098,18 @@ const zhCN: MessageSchema = {
     cancel: '取消',
     cloneName: '{name} 的副本',
     submitFailed: '发生错误',
+    retentionStaleAlert: '保留策略逾期告警',
+    retentionStaleAlertHelp:
+      '当保留清理超过该时长未成功时通知管理员一次，恢复成功后再通知一次。自动模式允许的时长为计划清理最长间隔的两倍。',
+    retentionHealthchecks: '保留清理 Healthchecks.io Ping URL',
+    retentionHealthchecksHelp:
+      '每次保留清理会 Ping /start，成功时 Ping 该 URL 本身，失败或计划的清理无法启动时 Ping /fail。留空表示禁用。',
+    checkStaleAlert: '完整性检查逾期告警',
+    checkStaleAlertHelp:
+      '当完整性检查超过该时长未成功时通知管理员一次，恢复成功后再通知一次。自动模式允许的时长为计划检查最长间隔的两倍。',
+    checkHealthchecks: '完整性检查 Healthchecks.io Ping URL',
+    checkHealthchecksHelp:
+      '每次完整性检查会 Ping /start，成功时 Ping 该 URL 本身，失败或计划的检查无法启动时 Ping /fail。留空表示禁用。',
     validation: {
       pathRequired: '路径为必填项',
       bucketRequired: '存储桶为必填项',
@@ -960,6 +1124,8 @@ const zhCN: MessageSchema = {
       accessKeyRequired: 'Access key 为必填项',
       secretKeyRequired: 'Secret key 为必填项',
       passwordOrKey: '请输入密码或私钥',
+      maintenanceSameIdentity: '请使用与备份凭据不同的密钥或用户',
+      maintenanceUserOrUrl: '请输入用户名或服务器 URL',
       scheduleRequired: '计划为必填项。',
       keepRequired: '请至少设置一个大于 0 的保留值。',
       agentRequired: '运行保留清理和完整性检查需要一个代理。',
@@ -995,6 +1161,8 @@ const zhCN: MessageSchema = {
     details: '详情',
     restore: '恢复',
     showing: '显示第 {from}–{to} 个，共 {total} 个快照',
+    bulkDeleteTitle: '删除 {n} 个快照？',
+    bulkDeleteBody: '它们将从 Arkeep 的列表中移除。其数据仍保留在仓库中，下次快照同步会将其作为导入快照重新添加。要从仓库中删除快照，请使用保留策略。',
     deleteTitle: '删除快照？',
     deleteBody:
       '快照 {id} 将从 Arkeep 列表中移除。其数据仍保留在仓库中，下一次快照同步会将其作为已导入快照重新加入。如需从仓库中删除快照，请使用保留规则。',
@@ -1198,6 +1366,8 @@ const zhCN: MessageSchema = {
     cancel: '取消',
   },
   jobs: {
+    bulkCancelTitle: '取消 {n} 个任务？',
+    bulkCancelBody: '运行中的任务会在其代理上停止；等待中的任务会在开始前被取消。被取消的备份不会生成新快照。',
     title: '任务',
     subtitle: '所有策略最近的备份执行记录。',
     allStatuses: '所有状态',
@@ -1643,6 +1813,7 @@ const zhCN: MessageSchema = {
     colAction: '操作',
     colResource: '资源',
     colIp: 'IP',
+    viaToken: '通过 API 令牌 {name}',
     empty: '暂无审计事件',
     emptyDetail: '管理员操作会自动记录在这里。',
     pageOf: '第 {page} 页，共 {total} 页',

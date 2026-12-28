@@ -18,9 +18,12 @@ import (
 	"github.com/arkeep-io/arkeep/server/internal/checkscheduler"
 	"github.com/arkeep-io/arkeep/server/internal/db"
 	"github.com/arkeep-io/arkeep/server/internal/destutil"
+	"github.com/arkeep-io/arkeep/server/internal/healthcheck"
 	"github.com/arkeep-io/arkeep/server/internal/repositories"
 	"github.com/arkeep-io/arkeep/server/internal/retentionscheduler"
 	"github.com/arkeep-io/arkeep/server/internal/snapshotsync"
+	"github.com/arkeep-io/arkeep/server/internal/staleness"
+	"github.com/arkeep-io/arkeep/shared/retention"
 )
 
 // DestinationHandler groups all destination-related HTTP handlers.
@@ -85,6 +88,11 @@ type destinationResponse struct {
 	// password itself — credentials are write-only, like everywhere else in
 	// this API.
 	HasRepoPassword bool `json:"has_repo_password"`
+	// HasMaintenanceCredentials reports whether this destination has a
+	// separate maintenance credential set (ADR 0031): only its maintenance
+	// agent then receives credentials meant to delete, and backups get the
+	// others. Never the credentials themselves.
+	HasMaintenanceCredentials bool `json:"has_maintenance_credentials"`
 
 	// Retention — issue #130: one configuration per destination, applied
 	// uniformly to every policy's own snapshot-tag pool here.
@@ -100,6 +108,18 @@ type destinationResponse struct {
 	RetentionAgentName   string `json:"retention_agent_name"`
 	AppendOnly           bool   `json:"append_only"`
 	RetentionNeedsReview bool   `json:"retention_needs_review"`
+	// Retention scope (issue #559): "policies" (the attached policies'
+	// snapshots only) or "repository" (every snapshot of the repository, in
+	// one more pass grouped by RetentionGroupBy and narrowed by
+	// RetentionHosts and RetentionTags). Changed through
+	// PUT /destinations/{id}/retention-scope only.
+	RetentionScope   string   `json:"retention_scope"`
+	RetentionGroupBy string   `json:"retention_group_by"`
+	RetentionHosts   []string `json:"retention_hosts"`
+	RetentionTags    []string `json:"retention_tags"`
+	// RepositoryRetentionAvailable reports that the maintenance agent runs
+	// the repository-wide pass and its preview.
+	RepositoryRetentionAvailable bool `json:"repository_retention_available"`
 
 	// Integrity check — issue #307, run by the retention agent above, which
 	// acts as the destination's maintenance agent. LastCheck* describe the
@@ -112,6 +132,20 @@ type destinationResponse struct {
 	LastCheckAt        string `json:"last_check_at"`
 	LastCheckStatus    string `json:"last_check_status"`
 	LastCheckJobID     string `json:"last_check_job_id"`
+
+	// Staleness alerts for retention and the integrity check: the setting
+	// (-1 automatic, 0 off, else hours), the limit in effect in hours (0 when
+	// not watched) and when the current breach was reported ("" if none).
+	RetentionStaleAfterHours int    `json:"retention_stale_after_hours"`
+	RetentionStaleLimitHours int    `json:"retention_stale_limit_hours"`
+	RetentionStaleSince      string `json:"retention_stale_since"`
+	CheckStaleAfterHours     int    `json:"check_stale_after_hours"`
+	CheckStaleLimitHours     int    `json:"check_stale_limit_hours"`
+	CheckStaleSince          string `json:"check_stale_since"`
+	// Healthchecks.io ping URLs of the retention sweeps and integrity checks
+	// (admin only, see forReader).
+	RetentionHealthcheckURL string `json:"retention_healthcheck_url"`
+	CheckHealthcheckURL     string `json:"check_healthcheck_url"`
 	// PolicyCount is how many live policies write to this destination —
 	// backs the "already used by N other policies" notice in the policy
 	// editor's destination picker.
@@ -145,8 +179,18 @@ type destinationMaintenanceResponse struct {
 // maintenanceAgentInfo is what a destination response shows of its
 // maintenance agent, resolved by the caller.
 type maintenanceAgentInfo struct {
-	Name            string
-	RepairAvailable bool
+	Name                         string
+	RepairAvailable              bool
+	RepositoryRetentionAvailable bool
+}
+
+// newMaintenanceAgentInfo is what a destination response shows of agent.
+func newMaintenanceAgentInfo(agent *db.Agent) maintenanceAgentInfo {
+	return maintenanceAgentInfo{
+		Name:                         agent.Name,
+		RepairAvailable:              agent.RepairAvailable,
+		RepositoryRetentionAvailable: agent.RepositoryRetentionAvailable,
+	}
 }
 
 // destinationLockResponse is one job's hold on a destination.
@@ -168,7 +212,7 @@ func (h *DestinationHandler) singleDestinationResponse(ctx context.Context, d *d
 	var agentInfo maintenanceAgentInfo
 	if d.RetentionAgentID != nil {
 		if agent, err := h.agentRepo.GetByID(ctx, *d.RetentionAgentID); err == nil {
-			agentInfo = maintenanceAgentInfo{Name: agent.Name, RepairAvailable: agent.RepairAvailable}
+			agentInfo = newMaintenanceAgentInfo(agent)
 		}
 	}
 	locks, err := h.repo.ListLocks(ctx, []uuid.UUID{d.ID})
@@ -217,6 +261,8 @@ func destinationToResponse(d *db.Destination, policyCount int64, agent maintenan
 		RepairAvailable:      agent.RepairAvailable,
 		AppendOnly:           d.AppendOnly,
 		RetentionNeedsReview: d.RetentionNeedsReview,
+		RetentionScope:       d.RetentionScope,
+		RetentionGroupBy:     d.RetentionGroupBy,
 		CheckEnabled:         d.CheckEnabled,
 		CheckSchedule:        d.CheckSchedule,
 		CheckMode:            d.CheckMode,
@@ -225,12 +271,22 @@ func destinationToResponse(d *db.Destination, policyCount int64, agent maintenan
 		PolicyCount:          policyCount,
 		Locks:                make([]destinationLockResponse, 0, len(locks)),
 	}
+	resp.HasMaintenanceCredentials = destutil.HasMaintenanceCredentials(d)
 	if d.LastCheckAt != nil {
 		resp.LastCheckAt = d.LastCheckAt.UTC().Format(time.RFC3339)
 	}
 	if d.LastCheckJobID != nil {
 		resp.LastCheckJobID = d.LastCheckJobID.String()
 	}
+	resp.RetentionStaleAfterHours = d.RetentionStaleAfterHours
+	resp.CheckStaleAfterHours = d.CheckStaleAfterHours
+	retentionLimit, checkLimit := destinationStaleLimits(d, time.Now())
+	resp.RetentionStaleLimitHours = hours(retentionLimit)
+	resp.CheckStaleLimitHours = hours(checkLimit)
+	resp.RetentionStaleSince = formatTimeOrEmpty(d.RetentionStaleSince)
+	resp.CheckStaleSince = formatTimeOrEmpty(d.CheckStaleSince)
+	resp.RetentionHealthcheckURL = d.RetentionHealthcheckURL
+	resp.CheckHealthcheckURL = d.CheckHealthcheckURL
 	for _, l := range locks {
 		resp.Locks = append(resp.Locks, destinationLockResponse{
 			JobID: l.JobID.String(),
@@ -252,7 +308,41 @@ func destinationToResponse(d *db.Destination, policyCount int64, agent maintenan
 	if d.RetentionAgentID != nil {
 		resp.RetentionAgentID = d.RetentionAgentID.String()
 	}
+	resp.RepositoryRetentionAvailable = agent.RepositoryRetentionAvailable
+	if resp.RetentionScope == "" {
+		resp.RetentionScope = retention.ScopePolicies
+	}
+	// A corrupt filter column reads as no filter here; a sweep refuses to
+	// run with it (destutil.RepositorySweep).
+	hosts, tags, _ := destutil.RetentionFilters(d)
+	resp.RetentionHosts = nonNil(hosts)
+	resp.RetentionTags = nonNil(tags)
 	return resp
+}
+
+// forReader removes from a destination response what only admins may read:
+// the Healthchecks.io ping URLs, which are themselves the credential that
+// reports a run's outcome (as for policies, see policyResponse.forReader).
+func (resp destinationResponse) forReader(r *http.Request) destinationResponse {
+	if isAdmin(r) {
+		return resp
+	}
+	resp.RetentionHealthcheckURL = ""
+	resp.CheckHealthcheckURL = ""
+	return resp
+}
+
+// destinationStaleLimits returns the staleness limits of the destination's
+// retention sweeps and integrity checks in effect at now, 0 for one that is
+// not watched: the conditions of the staleness sweep.
+func destinationStaleLimits(d *db.Destination, now time.Time) (retention, check time.Duration) {
+	if d.Enabled && d.RetentionEnabled && !d.AppendOnly && d.RetentionSchedule != "" {
+		retention = staleness.Limit(d.RetentionStaleAfterHours, d.RetentionSchedule, time.Local, now)
+	}
+	if d.Enabled && d.CheckEnabled && d.CheckSchedule != "" {
+		check = staleness.Limit(d.CheckStaleAfterHours, d.CheckSchedule, time.Local, now)
+	}
+	return retention, check
 }
 
 // listDestinationsResponse wraps a paginated list of destinations.
@@ -307,7 +397,7 @@ func (h *DestinationHandler) List(w http.ResponseWriter, r *http.Request) {
 	}
 	for agentID := range agentByID {
 		if agent, err := h.agentRepo.GetByID(r.Context(), agentID); err == nil {
-			agentByID[agentID] = maintenanceAgentInfo{Name: agent.Name, RepairAvailable: agent.RepairAvailable}
+			agentByID[agentID] = newMaintenanceAgentInfo(agent)
 		}
 	}
 
@@ -331,7 +421,7 @@ func (h *DestinationHandler) List(w http.ResponseWriter, r *http.Request) {
 		if destinations[i].RetentionAgentID != nil {
 			agentInfo = agentByID[*destinations[i].RetentionAgentID]
 		}
-		items[i] = destinationToResponse(&destinations[i], policyCounts[destinations[i].ID], agentInfo, locksByDest[destinations[i].ID])
+		items[i] = destinationToResponse(&destinations[i], policyCounts[destinations[i].ID], agentInfo, locksByDest[destinations[i].ID]).forReader(r)
 		if items[i].Maintenance != nil {
 			items[i].Maintenance.By = requesterFor(r, items[i].Maintenance.By)
 		}
@@ -353,6 +443,11 @@ type createDestinationRequest struct {
 	ImportAgentID      string `json:"import_agent_id,omitempty"`
 	ImportRepoPassword string `json:"import_repo_password,omitempty"`
 
+	// MaintenanceCredentials is the optional credential set of the
+	// maintenance agent's jobs (ADR 0031), JSON, stored encrypted. s3 and
+	// rest only; blank means none.
+	MaintenanceCredentials string `json:"maintenance_credentials"`
+
 	// Retention — issue #130, all optional at creation (defaults: disabled).
 	RetentionLast     int    `json:"retention_last"`
 	RetentionHourly   int    `json:"retention_hourly"`
@@ -372,6 +467,13 @@ type createDestinationRequest struct {
 	CheckSchedule      string `json:"check_schedule"`
 	CheckMode          string `json:"check_mode"`
 	CheckSubsetPercent int    `json:"check_subset_percent"`
+
+	// Staleness alerts, optional: omitted means automatic (db.StaleAuto),
+	// derived from the schedule. Healthchecks.io ping URLs, optional.
+	RetentionStaleAfterHours *int   `json:"retention_stale_after_hours"`
+	CheckStaleAfterHours     *int   `json:"check_stale_after_hours"`
+	RetentionHealthcheckURL  string `json:"retention_healthcheck_url"`
+	CheckHealthcheckURL      string `json:"check_healthcheck_url"`
 }
 
 type createDestinationResponse struct {
@@ -383,6 +485,9 @@ type createDestinationResponse struct {
 func (h *DestinationHandler) Create(w http.ResponseWriter, r *http.Request) {
 	var req createDestinationRequest
 	if !decodeJSON(w, r, &req) {
+		return
+	}
+	if refuseTokenCredentialChange(w, r, hasNonEmptyCredential(req.Credentials) || hasNonEmptyCredential(req.MaintenanceCredentials)) {
 		return
 	}
 
@@ -404,6 +509,14 @@ func (h *DestinationHandler) Create(w http.ResponseWriter, r *http.Request) {
 	if err := destutil.ValidateCredentials(req.Type, req.Credentials); err != nil {
 		ErrBadRequest(w, err.Error())
 		return
+	}
+	if hasNonEmptyCredential(req.MaintenanceCredentials) {
+		if err := destutil.ValidateMaintenanceCredentials(req.Type, req.MaintenanceCredentials, req.Credentials); err != nil {
+			ErrBadRequest(w, err.Error())
+			return
+		}
+	} else {
+		req.MaintenanceCredentials = ""
 	}
 	if req.RetentionEnabled && req.AppendOnly {
 		ErrBadRequest(w, "retention cannot be enabled on an append-only destination")
@@ -433,6 +546,17 @@ func (h *DestinationHandler) Create(w http.ResponseWriter, r *http.Request) {
 		req.CheckSubsetPercent = defaultCheckSubsetPercent
 	}
 	if err := validateCheckSettings(req.CheckSchedule, req.CheckMode, req.CheckSubsetPercent); err != nil {
+		ErrBadRequest(w, err.Error())
+		return
+	}
+	retentionStale, checkStale := db.StaleAuto, db.StaleAuto
+	if req.RetentionStaleAfterHours != nil {
+		retentionStale = *req.RetentionStaleAfterHours
+	}
+	if req.CheckStaleAfterHours != nil {
+		checkStale = *req.CheckStaleAfterHours
+	}
+	if err := validateMaintenanceAlerts(retentionStale, checkStale, req.RetentionHealthcheckURL, req.CheckHealthcheckURL); err != nil {
 		ErrBadRequest(w, err.Error())
 		return
 	}
@@ -475,7 +599,13 @@ func (h *DestinationHandler) Create(w http.ResponseWriter, r *http.Request) {
 		CheckSchedule:      req.CheckSchedule,
 		CheckMode:          req.CheckMode,
 		CheckSubsetPercent: req.CheckSubsetPercent,
+
+		RetentionStaleAfterHours: retentionStale,
+		CheckStaleAfterHours:     checkStale,
+		RetentionHealthcheckURL:  req.RetentionHealthcheckURL,
+		CheckHealthcheckURL:      req.CheckHealthcheckURL,
 	}
+	dest.MaintenanceCredentials = db.EncryptedString(req.MaintenanceCredentials)
 
 	ctx := r.Context()
 
@@ -554,7 +684,9 @@ func (h *DestinationHandler) Create(w http.ResponseWriter, r *http.Request) {
 		resp.Import = &imp
 	}
 
-	logAudit(r, h.auditRepo, h.logger, "destination.create", "destination", dest.ID.String(), map[string]any{"name": dest.Name, "type": dest.Type})
+	logAudit(r, h.auditRepo, h.logger, "destination.create", "destination", dest.ID.String(), map[string]any{
+		"name": dest.Name, "type": dest.Type, "maintenance_credentials": destutil.HasMaintenanceCredentials(dest),
+	})
 	Created(w, resp)
 }
 
@@ -576,7 +708,7 @@ func (h *DestinationHandler) GetByID(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	resp := h.singleDestinationResponse(r.Context(), dest)
+	resp := h.singleDestinationResponse(r.Context(), dest).forReader(r)
 	if resp.Maintenance != nil {
 		resp.Maintenance.By = requesterFor(r, resp.Maintenance.By)
 	}
@@ -590,6 +722,12 @@ type updateDestinationRequest struct {
 	Credentials *string `json:"credentials"`
 	Config      *string `json:"config"`
 	Enabled     *bool   `json:"enabled"`
+	// MaintenanceCredentials replaces the maintenance credential set (ADR
+	// 0031); blank keeps the stored one, like Credentials.
+	// RemoveMaintenanceCredentials deletes it, so every job uses Credentials
+	// again. The two cannot be combined.
+	MaintenanceCredentials       *string `json:"maintenance_credentials"`
+	RemoveMaintenanceCredentials bool    `json:"remove_maintenance_credentials"`
 
 	// Retention — issue #130. All optional; only non-nil values are applied.
 	RetentionLast     *int    `json:"retention_last"`
@@ -610,6 +748,13 @@ type updateDestinationRequest struct {
 	CheckSchedule      *string `json:"check_schedule"`
 	CheckMode          *string `json:"check_mode"`
 	CheckSubsetPercent *int    `json:"check_subset_percent"`
+
+	// Staleness alerts and Healthchecks.io ping URLs. All optional; only
+	// non-nil values are applied.
+	RetentionStaleAfterHours *int    `json:"retention_stale_after_hours"`
+	CheckStaleAfterHours     *int    `json:"check_stale_after_hours"`
+	RetentionHealthcheckURL  *string `json:"retention_healthcheck_url"`
+	CheckHealthcheckURL      *string `json:"check_healthcheck_url"`
 }
 
 // Update handles PATCH /api/v1/destinations/{id}.
@@ -623,6 +768,13 @@ func (h *DestinationHandler) Update(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &req) {
 		return
 	}
+	// Blank credentials keep the stored ones and change nothing.
+	setsCredentials := req.Credentials != nil && hasNonEmptyCredential(*req.Credentials) ||
+		req.MaintenanceCredentials != nil && hasNonEmptyCredential(*req.MaintenanceCredentials) ||
+		req.RemoveMaintenanceCredentials
+	if refuseTokenCredentialChange(w, r, setsCredentials) {
+		return
+	}
 
 	dest, err := h.repo.GetByID(r.Context(), id)
 	if err != nil {
@@ -634,6 +786,8 @@ func (h *DestinationHandler) Update(w http.ResponseWriter, r *http.Request) {
 		ErrInternal(w)
 		return
 	}
+
+	retentionWatch, checkWatch := destinationStaleWatches(dest)
 
 	if req.Name != nil {
 		if *req.Name == "" {
@@ -658,11 +812,40 @@ func (h *DestinationHandler) Update(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	oldSweepRepoURL := destutil.BuildRepoURL(destutil.ForRole(dest, destutil.RoleMaintenance))
 	newCredentials := req.Credentials != nil && hasNonEmptyCredential(*req.Credentials)
 	if newCredentials {
 		dest.Credentials = db.EncryptedString(*req.Credentials)
 	}
+	// Maintenance credentials (ADR 0031): replaced, removed or kept.
+	newMaintenance := req.MaintenanceCredentials != nil && hasNonEmptyCredential(*req.MaintenanceCredentials)
+	if newMaintenance && req.RemoveMaintenanceCredentials {
+		ErrBadRequest(w, "maintenance_credentials and remove_maintenance_credentials cannot be combined")
+		return
+	}
+	oldMaintenanceHost := destutil.MaintenanceCredentialHost(dest)
+	maintenanceChange := ""
+	switch {
+	case newMaintenance:
+		if err := destutil.ValidateMaintenanceCredentials(dest.Type, *req.MaintenanceCredentials, string(dest.Credentials)); err != nil {
+			ErrBadRequest(w, err.Error())
+			return
+		}
+		dest.MaintenanceCredentials = db.EncryptedString(*req.MaintenanceCredentials)
+		maintenanceChange = "set"
+	case req.RemoveMaintenanceCredentials:
+		if dest.MaintenanceCredentials != "" {
+			maintenanceChange = "removed"
+		}
+		dest.MaintenanceCredentials = ""
+	case newCredentials && destutil.HasMaintenanceCredentials(dest) &&
+		destutil.SameIdentity(dest.Type, string(dest.Credentials), string(dest.MaintenanceCredentials)):
+		// New backup credentials must not be the stored maintenance ones.
+		ErrBadRequest(w, destutil.ErrMaintenanceCredentialsSame.Error())
+		return
+	}
 	oldRepoURL := destutil.BuildRepoURL(dest)
+	oldMaintenanceRepoURL := destutil.BuildRepoURL(destutil.ForRole(dest, destutil.RoleMaintenance))
 	oldHost := destutil.CredentialHost(dest)
 	if req.Config != nil {
 		dest.Config = *req.Config
@@ -675,8 +858,30 @@ func (h *DestinationHandler) Update(w http.ResponseWriter, r *http.Request) {
 		ErrBadRequest(w, "the server changed: enter the credentials again for "+newHost)
 		return
 	}
+	// The same holds for kept maintenance credentials: those without their
+	// own address follow the configured one.
+	keptMaintenance := !newMaintenance && !req.RemoveMaintenanceCredentials
+	if newMaintenanceHost := destutil.MaintenanceCredentialHost(dest); keptMaintenance && oldMaintenanceHost != "" &&
+		newMaintenanceHost != oldMaintenanceHost {
+		ErrBadRequest(w, "the server changed: enter the maintenance credentials again for "+newMaintenanceHost)
+		return
+	}
 	// A new location holds a new repository, which the next backup creates.
 	repoMoved := destutil.BuildRepoURL(dest) != oldRepoURL
+	// Kept maintenance credentials with their own URL still name the old
+	// repository: retention would go on deleting there, and never here.
+	if repoMoved && keptMaintenance && destutil.HasMaintenanceCredentials(dest) &&
+		destutil.BuildRepoURL(destutil.ForRole(dest, destutil.RoleMaintenance)) == oldMaintenanceRepoURL {
+		ErrBadRequest(w, "the repository moved: enter the maintenance credentials again with their URL for the new one")
+		return
+	}
+	// The repository scope was previewed and confirmed for the repository the
+	// sweeps ran on: on another one, they go back to the policies' snapshots.
+	scopeReset := dest.RetentionScope == retention.ScopeRepository &&
+		destutil.BuildRepoURL(destutil.ForRole(dest, destutil.RoleMaintenance)) != oldSweepRepoURL
+	if scopeReset {
+		dest.RetentionScope = retention.ScopePolicies
+	}
 	if req.Enabled != nil {
 		dest.Enabled = *req.Enabled
 	}
@@ -718,13 +923,19 @@ func (h *DestinationHandler) Update(w http.ResponseWriter, r *http.Request) {
 				ErrBadRequest(w, "retention_agent_id must be a valid UUID")
 				return
 			}
-			if _, err := h.agentRepo.GetByID(r.Context(), agentID); err != nil {
+			agent, err := h.agentRepo.GetByID(r.Context(), agentID)
+			if err != nil {
 				if errors.Is(err, repositories.ErrNotFound) {
 					ErrBadRequest(w, "retention agent not found")
 					return
 				}
 				h.logger.Error("failed to look up retention agent", zap.String("agent_id", agentID.String()), zap.Error(err))
 				ErrInternal(w)
+				return
+			}
+			// The repository-wide pass would be refused at every sweep.
+			if dest.RetentionScope == retention.ScopeRepository && !agent.RepositoryRetentionAvailable {
+				ErrBadRequest(w, "agent "+agent.Name+" does not support the repository retention scope of this destination: update it, or switch the scope back to policies first")
 				return
 			}
 			dest.RetentionAgentID = &agentID
@@ -776,11 +987,42 @@ func (h *DestinationHandler) Update(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	alertsTouched := req.RetentionStaleAfterHours != nil || req.CheckStaleAfterHours != nil ||
+		req.RetentionHealthcheckURL != nil || req.CheckHealthcheckURL != nil
+	if req.RetentionStaleAfterHours != nil {
+		dest.RetentionStaleAfterHours = *req.RetentionStaleAfterHours
+	}
+	if req.CheckStaleAfterHours != nil {
+		dest.CheckStaleAfterHours = *req.CheckStaleAfterHours
+	}
+	if req.RetentionHealthcheckURL != nil {
+		dest.RetentionHealthcheckURL = *req.RetentionHealthcheckURL
+	}
+	if req.CheckHealthcheckURL != nil {
+		dest.CheckHealthcheckURL = *req.CheckHealthcheckURL
+	}
+	// Checked only when the request changes them, like retention.
+	if alertsTouched {
+		if err := validateMaintenanceAlerts(dest.RetentionStaleAfterHours, dest.CheckStaleAfterHours,
+			dest.RetentionHealthcheckURL, dest.CheckHealthcheckURL); err != nil {
+			ErrBadRequest(w, err.Error())
+			return
+		}
+	}
+
 	if retentionTouched {
 		// The admin explicitly saved retention config for this destination —
 		// whatever ambiguity the migration backfill flagged has now been
 		// resolved one way or another.
 		dest.RetentionNeedsReview = false
+	}
+
+	newRetentionWatch, newCheckWatch := destinationStaleWatches(dest)
+	if newRetentionWatch != retentionWatch {
+		dest.RetentionStaleWatchedFrom = new(time.Now().UTC())
+	}
+	if newCheckWatch != checkWatch {
+		dest.CheckStaleWatchedFrom = new(time.Now().UTC())
 	}
 
 	if err := h.repo.Update(r.Context(), dest); err != nil {
@@ -808,7 +1050,10 @@ func (h *DestinationHandler) Update(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	logAudit(r, h.auditRepo, h.logger, "destination.update", "destination", id.String(), map[string]any{"name": dest.Name, "retention_updated": retentionTouched, "location_changed": repoMoved, "host": newHost})
+	logAudit(r, h.auditRepo, h.logger, "destination.update", "destination", id.String(), map[string]any{
+		"name": dest.Name, "retention_updated": retentionTouched, "location_changed": repoMoved, "host": newHost,
+		"maintenance_credentials": maintenanceChange, "retention_scope_reset": scopeReset,
+	})
 	Ok(w, h.singleDestinationResponse(r.Context(), dest))
 }
 
@@ -888,6 +1133,28 @@ func validateCheckSettings(schedule, mode string, subsetPercent int) error {
 	}
 	if subsetPercent < 1 || subsetPercent > 100 {
 		return errors.New("check_subset_percent must be between 1 and 100")
+	}
+	return nil
+}
+
+// validateMaintenanceAlerts checks a destination's staleness alert settings
+// and Healthchecks.io ping URLs.
+func validateMaintenanceAlerts(retentionStale, checkStale int, retentionURL, checkURL string) error {
+	if err := validateStaleAfterHours(retentionStale); err != nil {
+		return errors.New("retention_stale_after_hours: " + err.Error())
+	}
+	if err := validateStaleAfterHours(checkStale); err != nil {
+		return errors.New("check_stale_after_hours: " + err.Error())
+	}
+	if retentionURL != "" {
+		if err := healthcheck.ValidateURL(retentionURL); err != nil {
+			return errors.New("retention_" + err.Error())
+		}
+	}
+	if checkURL != "" {
+		if err := healthcheck.ValidateURL(checkURL); err != nil {
+			return errors.New("check_" + err.Error())
+		}
 	}
 	return nil
 }

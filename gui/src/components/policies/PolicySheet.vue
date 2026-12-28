@@ -14,6 +14,7 @@ import {
   FieldLabel,
 } from '@/components/ui/field'
 import CronHint from '@/components/shared/CronHint.vue'
+import StaleAlertField from '@/components/shared/StaleAlertField.vue'
 import { AsyncCombobox } from '@/components/ui/async-combobox'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -57,7 +58,11 @@ import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useDebounceFn } from '@vueuse/core'
 import * as z from 'zod'
-import { integerInRange, isHttpURL, MAX_HOOK_TIMEOUT_SECS, MIN_REPO_PASSWORD_LENGTH } from '@/lib/validation'
+import {
+  integerInRange, isHttpURL, MAX_HOOK_TIMEOUT_SECS, MAX_RATE_LIMIT_KIB, MIN_REPO_PASSWORD_LENGTH,
+  RATE_UNITS, splitRateKiB, type RateUnit,
+} from '@/lib/validation'
+import { staleAfterHours, staleHours, staleHoursRule, staleMode, type StaleMode } from '@/lib/staleness'
 
 const authStore = useAuthStore()
 const { t } = useI18n()
@@ -204,6 +209,23 @@ type SourceTypeValue = typeof SOURCE_TYPES[number]
 // and used as --stdin-filename.
 const commandSourceNameRe = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/
 
+// textLines splits a one-entry-per-line textarea into its entries: trimmed,
+// without blank lines and "#" comments.
+function textLines(text: string | undefined): string[] {
+  return (text ?? '')
+    .split('\n')
+    .map(l => l.trim())
+    .filter(l => l.length > 0 && !l.startsWith('#'))
+}
+
+// jsonLinesText is the reverse of textLines for a JSON array field of a policy.
+function jsonLinesText(json: string | undefined): string {
+  try {
+    const arr = JSON.parse(json || '[]')
+    return Array.isArray(arr) ? arr.join('\n') : ''
+  } catch { return '' }
+}
+
 const sourceItemSchema = z.object({
   type: z.enum(SOURCE_TYPES),
   // path is required for directory; for docker-volume the selection lives in
@@ -275,12 +297,45 @@ const schema = z.object({
   hook_pre: hookFieldSchema,
   hook_post: hookFieldSchema,
   exclude_patterns_text: z.string().optional(),
+  // "filename[:header]" per line. Mirrors validateExcludeIfPresent in
+  // server/internal/api/policies.go: restic fails on an entry with no file name.
+  exclude_if_present_text: z.string().optional().refine(
+    v => textLines(v).every(l => !l.startsWith(':')),
+    { error: () => t('policySheet.validation.excludeIfPresentName') },
+  ),
+  exclude_caches: z.boolean(),
+  one_file_system: z.boolean(),
 
   resume_interrupted: z.boolean(),
   notify_on_success: z.enum(['inherit', 'always', 'never']),
   notify_on_failure: z.enum(['inherit', 'always', 'never']),
   healthcheck_url: z.string().trim().refine(v => v === '' || isHttpURL(v), { error: () => t('policySheet.validation.httpUrl') }),
+  // Transfer rate limits, typed as an amount in a unit and sent in KiB/s.
+  // 0 keeps the agent's default.
+  limit_upload: integerInRange(0, MAX_RATE_LIMIT_KIB),
+  limit_upload_unit: z.enum(['KiB', 'MiB']),
+  limit_download: integerInRange(0, MAX_RATE_LIMIT_KIB),
+  limit_download_unit: z.enum(['KiB', 'MiB']),
+  stale_mode: z.enum(['auto', 'custom', 'off']),
+  // Checked in superRefine, only for a custom limit.
+  stale_hours: z.unknown(),
 }).superRefine((data, ctx) => {
+  // The amount's own rule allows MAX_RATE_LIMIT_KIB; in MiB/s the bound is
+  // lower. Mirrors validateRateLimit on the server, which sees KiB/s.
+  for (const dir of ['limit_upload', 'limit_download'] as const) {
+    const factor = RATE_UNITS[data[`${dir}_unit`]]
+    if (data[dir] * factor > MAX_RATE_LIMIT_KIB) {
+      ctx.addIssue({
+        code: 'custom',
+        path: [dir],
+        message: t('validation.wholeNumberBetween', { min: 0, max: MAX_RATE_LIMIT_KIB / factor }),
+      })
+    }
+  }
+  if (data.stale_mode === 'custom') {
+    const result = staleHoursRule.safeParse(data.stale_hours)
+    if (!result.success) ctx.addIssue({ code: 'custom', path: ['stale_hours'], message: result.error.issues[0]!.message })
+  }
   // A docker-volume row keeps its ticked volumes outside the form values
   // (selectedVolumes); a name typed in the manual fallback input is its path.
   data.sources.forEach((s, idx) => {
@@ -459,6 +514,14 @@ function destByIdName(id: string): string {
   return availableDestinations.value.find(d => d.id === id)?.name ?? id
 }
 
+// A local destination is a path on the disk of whichever agent runs the backup:
+// one set up for another agent sends this policy's backups to that path on its
+// own machine. Only a warning, since the path can be a share mounted on both.
+function isLocalElsewhere(dest: Destination): boolean {
+  return dest.type === 'local' && isDestSelected(dest.id)
+    && !!agentValue.value && !!dest.retention_agent_id && dest.retention_agent_id !== agentValue.value
+}
+
 // The "use the destination's password" option is only offered when every
 // selected destination is known to have one on file — if the destinations
 // disagree with each other, the server rejects the request with a clear
@@ -557,11 +620,21 @@ function updateHookPostArg(idx: number, val: string) {
 
 const hooksOpen = ref(false)
 
-// Exclude patterns
+// Exclude patterns and restic's other exclusion options
 const { value: excludePatternsText } = useField<string>('exclude_patterns_text')
+const { value: excludeIfPresentText, errorMessage: excludeIfPresentError } = useField<string>('exclude_if_present_text')
+const { value: excludeCaches } = useField<boolean>('exclude_caches')
+const { value: oneFileSystem } = useField<boolean>('one_file_system')
 
 // Resume of backups interrupted by an agent disconnection.
 const { value: resumeInterrupted } = useField<boolean>('resume_interrupted')
+
+// Transfer rate limits of the policy's backups.
+const { value: limitUpload, errorMessage: limitUploadError } = useField<number | ''>('limit_upload')
+const { value: limitUploadUnit } = useField<RateUnit>('limit_upload_unit')
+const { value: limitDownload, errorMessage: limitDownloadError } = useField<number | ''>('limit_download')
+const { value: limitDownloadUnit } = useField<RateUnit>('limit_download_unit')
+const RATE_UNIT_NAMES = Object.keys(RATE_UNITS) as RateUnit[]
 
 // Per-policy override of the global notification toggles.
 const { value: notifyOnSuccess } = useField<NotifyOverride>('notify_on_success')
@@ -582,6 +655,10 @@ async function sendTestPing() {
     hcTestState.value = 'error'
   }
 }
+
+// Staleness alert: no successful backup for too long.
+const { value: staleModeValue } = useField<StaleMode>('stale_mode')
+const { value: staleHoursValue, errorMessage: staleHoursError } = useField<number | string>('stale_hours')
 
 const NOTIFY_OVERRIDE_OPTIONS: { value: NotifyOverride; labelKey: string }[] = [
   { value: 'inherit', labelKey: 'policySheet.notifyInherit' },
@@ -607,10 +684,19 @@ function defaultValues(): FormValues {
     hook_pre: { enabled: false, name: '', command: '', args: [], timeout_secs: 30 },
     hook_post: { enabled: false, name: '', command: '', args: [], timeout_secs: 30 },
     exclude_patterns_text: '',
+    exclude_if_present_text: '',
+    exclude_caches: false,
+    one_file_system: false,
     resume_interrupted: true,
     notify_on_success: 'inherit',
     notify_on_failure: 'inherit',
     healthcheck_url: '',
+    limit_upload: 0,
+    limit_upload_unit: 'KiB',
+    limit_download: 0,
+    limit_download_unit: 'KiB',
+    stale_mode: 'auto' as StaleMode,
+    stale_hours: 24 as number | string,
   }
 }
 
@@ -764,17 +850,27 @@ function populateForm(p: Policy, asClone = false) {
     ordered_destination_ids: preDestIds,
     hook_pre: parsedPreHook === null ? { enabled: false, name: '', command: '', args: [], timeout_secs: 30 } : { enabled: true, ...parsedPreHook },
     hook_post: parsedPostHook === null ? { enabled: false, name: '', command: '', args: [], timeout_secs: 30 } : { enabled: true, ...parsedPostHook },
-    exclude_patterns_text: (() => {
-      try {
-        const arr = JSON.parse(p.exclude_patterns || '[]')
-        return Array.isArray(arr) ? arr.join('\n') : ''
-      } catch { return '' }
-    })(),
+    exclude_patterns_text: jsonLinesText(p.exclude_patterns),
+    exclude_if_present_text: jsonLinesText(p.exclude_if_present),
+    exclude_caches: p.exclude_caches ?? false,
+    one_file_system: p.one_file_system ?? false,
     // Policies created before this option existed report it as enabled.
     resume_interrupted: p.resume_interrupted ?? true,
     notify_on_success: p.notify_on_success,
     notify_on_failure: p.notify_on_failure,
     healthcheck_url: p.healthcheck_url ?? '',
+    ...(() => {
+      const up = splitRateKiB(p.limit_upload_kib ?? 0)
+      const down = splitRateKiB(p.limit_download_kib ?? 0)
+      return {
+        limit_upload: up.amount,
+        limit_upload_unit: up.unit,
+        limit_download: down.amount,
+        limit_download_unit: down.unit,
+      }
+    })(),
+    stale_mode: staleMode(p.stale_after_hours),
+    stale_hours: staleHours(p.stale_after_hours),
   } as unknown as FormValues)
 
   const match = SCHEDULE_PRESETS.value.find(s => s.value === p.schedule)
@@ -839,15 +935,16 @@ const onSubmit = handleSubmit(async (values) => {
       ),
       hook_pre_backup: serialiseHook(values.hook_pre),
       hook_post_backup: serialiseHook(values.hook_post),
-      exclude_patterns: JSON.stringify(
-        (values.exclude_patterns_text ?? '')
-          .split('\n')
-          .map(l => l.trim())
-          .filter(l => l.length > 0 && !l.startsWith('#'))
-      ),
+      exclude_patterns: JSON.stringify(textLines(values.exclude_patterns_text)),
+      exclude_if_present: JSON.stringify(textLines(values.exclude_if_present_text)),
+      exclude_caches: values.exclude_caches,
+      one_file_system: values.one_file_system,
       resume_interrupted: values.resume_interrupted,
       notify_on_success: values.notify_on_success,
       notify_on_failure: values.notify_on_failure,
+      limit_upload_kib: values.limit_upload * RATE_UNITS[values.limit_upload_unit],
+      limit_download_kib: values.limit_download * RATE_UNITS[values.limit_download_unit],
+      stale_after_hours: staleAfterHours(values.stale_mode, values.stale_hours as number | string),
     }
     // Admin only on the server. Non-admins leave it out, so editing or cloning
     // a policy whose URL an admin set doesn't get refused.
@@ -1198,6 +1295,10 @@ function onOpenChange(value: boolean) {
                   <p v-if="dest.policy_count > 0" class="text-xs text-muted-foreground mt-0.5">
                     {{ t('policySheet.alreadyUsedBy', dest.policy_count, { named: { n: dest.policy_count } }) }}
                   </p>
+                  <p v-if="isLocalElsewhere(dest)" data-testid="local-elsewhere"
+                    class="text-xs text-amber-700 dark:text-amber-400 mt-1">
+                    {{ t('policySheet.localElsewhere', { agent: dest.retention_agent_name }) }}
+                  </p>
                 </div>
               </div>
               <Badge v-if="isDestSelected(dest.id)" variant="outline" class="text-xs tabular-nums">
@@ -1459,6 +1560,43 @@ function onOpenChange(value: boolean) {
               class="border-input bg-background placeholder:text-muted-foreground focus-visible:ring-ring flex w-full rounded-md border px-3 py-2 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-1 font-mono"
             />
           </div>
+          <div class="space-y-2">
+            <div>
+              <p class="text-sm font-medium">{{ t('policySheet.excludeIfPresent') }}</p>
+              <p class="text-muted-foreground text-xs">
+                {{ t('policySheet.excludeIfPresentHelp') }}
+              </p>
+            </div>
+            <textarea
+              id="exclude-if-present"
+              v-model="excludeIfPresentText"
+              rows="2"
+              placeholder=".nobackup"
+              :class="['border-input bg-background placeholder:text-muted-foreground focus-visible:ring-ring flex w-full rounded-md border px-3 py-2 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-1 font-mono',
+                excludeIfPresentError ? 'border-destructive focus-visible:ring-destructive/30' : '']"
+            />
+            <FieldError v-if="excludeIfPresentError">{{ excludeIfPresentError }}</FieldError>
+          </div>
+          <div class="flex items-center justify-between gap-4">
+            <div>
+              <p class="text-sm font-medium">{{ t('policySheet.excludeCaches') }}</p>
+              <p class="text-muted-foreground text-xs">
+                {{ t('policySheet.excludeCachesHelp') }}
+              </p>
+            </div>
+            <Switch id="exclude-caches" :model-value="excludeCaches ?? false"
+              @update:model-value="excludeCaches = $event" />
+          </div>
+          <div class="flex items-center justify-between gap-4">
+            <div>
+              <p class="text-sm font-medium">{{ t('policySheet.oneFileSystem') }}</p>
+              <p class="text-muted-foreground text-xs">
+                {{ t('policySheet.oneFileSystemHelp') }}
+              </p>
+            </div>
+            <Switch id="one-file-system" :model-value="oneFileSystem ?? false"
+              @update:model-value="oneFileSystem = $event" />
+          </div>
 
           <!-- Resume interrupted backups -->
           <Separator />
@@ -1471,6 +1609,57 @@ function onOpenChange(value: boolean) {
             </div>
             <Switch :model-value="resumeInterrupted ?? true"
               @update:model-value="resumeInterrupted = $event" />
+          </div>
+
+          <!-- Transfer rate limits -->
+          <Separator />
+          <div class="space-y-3">
+            <div>
+              <p class="text-sm font-medium">{{ t('policySheet.bandwidth') }}</p>
+              <p class="text-muted-foreground text-xs">
+                {{ t('policySheet.bandwidthHelp') }}
+              </p>
+            </div>
+            <div class="space-y-1.5">
+              <div class="flex items-center justify-between gap-4">
+                <Label for="limit-upload" class="text-sm font-normal">{{ t('policySheet.uploadLimit') }}</Label>
+                <div class="flex gap-2">
+                  <Input id="limit-upload" v-model="limitUpload" type="number" min="0" class="w-28"
+                    :class="limitUploadError ? 'border-destructive focus-visible:ring-destructive/30' : ''" />
+                  <Select :model-value="limitUploadUnit" @update:model-value="limitUploadUnit = $event as RateUnit">
+                    <SelectTrigger id="limit-upload-unit" class="w-24">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem v-for="u in RATE_UNIT_NAMES" :key="u" :value="u">
+                        {{ t('policySheet.rateUnit', { unit: u }) }}
+                      </SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+              </div>
+              <FieldError v-if="limitUploadError">{{ limitUploadError }}</FieldError>
+            </div>
+            <div class="space-y-1.5">
+              <div class="flex items-center justify-between gap-4">
+                <Label for="limit-download" class="text-sm font-normal">{{ t('policySheet.downloadLimit') }}</Label>
+                <div class="flex gap-2">
+                  <Input id="limit-download" v-model="limitDownload" type="number" min="0" class="w-28"
+                    :class="limitDownloadError ? 'border-destructive focus-visible:ring-destructive/30' : ''" />
+                  <Select :model-value="limitDownloadUnit" @update:model-value="limitDownloadUnit = $event as RateUnit">
+                    <SelectTrigger id="limit-download-unit" class="w-24">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem v-for="u in RATE_UNIT_NAMES" :key="u" :value="u">
+                        {{ t('policySheet.rateUnit', { unit: u }) }}
+                      </SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+              </div>
+              <FieldError v-if="limitDownloadError">{{ limitDownloadError }}</FieldError>
+            </div>
           </div>
 
           <!-- Per-policy notification override -->
@@ -1509,6 +1698,14 @@ function onOpenChange(value: boolean) {
               </Select>
             </div>
           </div>
+
+          <Separator />
+
+          <!-- Staleness alert -->
+          <StaleAlertField id="policy-stale" v-model:mode="staleModeValue" v-model:hours="staleHoursValue"
+            :label="t('policySheet.staleAlert')" :help="t('policySheet.staleAlertHelp')"
+            :limit-hours="isEdit && props.policy?.stale_after_hours === -1 ? props.policy?.stale_limit_hours : undefined"
+            :error="staleHoursError" />
 
           <Separator />
 

@@ -202,6 +202,182 @@ describe('DestinationSheet', () => {
     expect(savedBody()).toBeUndefined()
   })
 
+  describe('maintenance alerts', () => {
+    // setStaleMode picks the mode of the staleness alert with the given id.
+    async function setStaleMode(wrapper: Wrapper, id: string, mode: string) {
+      const field = wrapper.findAllComponents({ name: 'StaleAlertField' }).find((f) => f.props('id') === id)!
+      field.findComponent({ name: 'Select' }).vm.$emit('update:modelValue', mode)
+      await wrapper.vm.$nextTick()
+    }
+
+    it('creates a destination with automatic alerts and no ping URLs', async () => {
+      const wrapper = await openSheet()
+      await wrapper.find('#dest-name').setValue('NAS')
+      await wrapper.find('#local-path').setValue('/mnt/backups')
+      await pickMaintenanceAgent(wrapper)
+      await submitForm(wrapper)
+
+      expect(savedBody()).toMatchObject({
+        retention_stale_after_hours: -1, check_stale_after_hours: -1,
+        retention_healthcheck_url: '', check_healthcheck_url: '',
+      })
+    })
+
+    it('shows the automatic limit in effect and loads the stored settings', async () => {
+      const wrapper = await openSheet({
+        ...s3Destination, retention_enabled: true,
+        retention_stale_after_hours: 30, check_stale_after_hours: -1, check_stale_limit_hours: 336,
+        check_healthcheck_url: 'https://hc-ping.com/abc',
+      } as unknown as Destination)
+
+      expect(wrapper.text()).toContain('Currently 336 hours, from the schedule.')
+      expect((wrapper.find('#retention-stale-hours').element as HTMLInputElement).value).toBe('30')
+      expect((wrapper.find('#check-healthcheck-url').element as HTMLInputElement).value).toBe('https://hc-ping.com/abc')
+    })
+
+    it('validates a custom limit and the ping URL, then sends them', async () => {
+      const wrapper = await openSheet(s3Destination)
+      await setStaleMode(wrapper, 'check-stale', 'custom')
+      await wrapper.find('#check-stale-hours').setValue('0')
+      await wrapper.find('#check-healthcheck-url').setValue('hc-ping.com/abc')
+      await submitForm(wrapper)
+
+      expect(wrapper.text()).toContain('Must be a whole number between 1 and 8760')
+      expect(wrapper.text()).toContain('Must be an http or https URL')
+      expect(savedBody()).toBeUndefined()
+
+      await wrapper.find('#check-stale-hours').setValue('12')
+      await wrapper.find('#check-healthcheck-url').setValue('https://hc-ping.com/abc')
+      await submitForm(wrapper)
+
+      expect(savedBody()).toMatchObject({
+        check_stale_after_hours: 12, check_healthcheck_url: 'https://hc-ping.com/abc', retention_stale_after_hours: 0,
+      })
+    })
+
+    it('sends an alert turned off', async () => {
+      const wrapper = await openSheet({ ...s3Destination, check_stale_after_hours: -1 } as unknown as Destination)
+      await setStaleMode(wrapper, 'check-stale', 'off')
+      await submitForm(wrapper)
+
+      expect(savedBody()).toMatchObject({ check_stale_after_hours: 0 })
+    })
+  })
+
+  describe('maintenance credentials', () => {
+    // fillS3 fills a valid new s3 destination with its backup credentials.
+    async function fillS3(wrapper: Wrapper) {
+      await selectType(wrapper, 's3')
+      await wrapper.find('#dest-name').setValue('Offsite')
+      await wrapper.find('#s3-bucket').setValue('backups')
+      await wrapper.find('#s3-endpoint').setValue('s3.example.com')
+      await wrapper.find('#s3-access-key').setValue('BACKUPKEY')
+      await wrapper.find('#s3-secret-key').setValue('backup-secret')
+      await pickMaintenanceAgent(wrapper)
+    }
+
+    it('warns while the backup credentials are the only ones, and sends the maintenance ones', async () => {
+      const wrapper = await openSheet()
+      await fillS3(wrapper)
+      expect(wrapper.find('[data-testid="backup-can-delete-warning"]').exists()).toBe(true)
+
+      await wrapper.find('#maint-s3-access-key').setValue('MAINTENANCEKEY')
+      await wrapper.find('#maint-s3-secret-key').setValue('maintenance-secret')
+      expect(wrapper.find('[data-testid="backup-can-delete-warning"]').exists()).toBe(false)
+      await submitForm(wrapper)
+
+      const body = savedBody()
+      expect(JSON.parse(String(body?.credentials))).toEqual({ access_key: 'BACKUPKEY', secret_key: 'backup-secret' })
+      expect(JSON.parse(String(body?.maintenance_credentials))).toEqual({ access_key: 'MAINTENANCEKEY', secret_key: 'maintenance-secret' })
+    })
+
+    it('sends none when left blank', async () => {
+      const wrapper = await openSheet()
+      await fillS3(wrapper)
+      await submitForm(wrapper)
+
+      expect(savedBody()).toBeDefined()
+      expect(savedBody()).not.toHaveProperty('maintenance_credentials')
+    })
+
+    it('refuses the backup key and incomplete credentials', async () => {
+      const wrapper = await openSheet()
+      await fillS3(wrapper)
+      await wrapper.find('#maint-s3-access-key').setValue('BACKUPKEY')
+      await submitForm(wrapper)
+
+      expect(wrapper.text()).toContain('Use another key or user than the backup credentials')
+      expect(wrapper.text()).toContain('Secret key is required')
+      expect(savedBody()).toBeUndefined()
+    })
+
+    it('takes a rest user and an optional maintenance server', async () => {
+      const wrapper = await openSheet()
+      await selectType(wrapper, 'rest')
+      await wrapper.find('#dest-name').setValue('Rest')
+      await wrapper.find('#rest-url').setValue('https://rest.example.com:8000/repo')
+      await wrapper.find('#rest-user').setValue('backup')
+      await pickMaintenanceAgent(wrapper)
+      await wrapper.find('#maint-rest-user').setValue('admin')
+      await wrapper.find('#maint-rest-password').setValue('admin-pass')
+      await wrapper.find('#maint-rest-url').setValue('ftp://elsewhere')
+      await submitForm(wrapper)
+      expect(wrapper.text()).toContain('Must be an http or https URL')
+      expect(savedBody()).toBeUndefined()
+
+      await wrapper.find('#maint-rest-url').setValue('https://rest.example.com:8001/repo')
+      await submitForm(wrapper)
+      expect(JSON.parse(String(savedBody()?.maintenance_credentials))).toEqual({
+        user: 'admin', password: 'admin-pass', url: 'https://rest.example.com:8001/repo',
+      })
+    })
+
+    it('is not offered for types without maintenance credentials', async () => {
+      const wrapper = await openSheet()
+      for (const type of ['local', 'sftp', 'rclone']) {
+        await selectType(wrapper, type)
+        expect(wrapper.text()).not.toContain('Maintenance credentials')
+        expect(wrapper.find('[data-testid="backup-can-delete-warning"]').exists()).toBe(false)
+      }
+    })
+
+    it('keeps stored ones when left blank, and removes them on request', async () => {
+      const stored = { ...s3Destination, has_maintenance_credentials: true } as Destination
+      const wrapper = await openSheet(stored)
+      expect(wrapper.find('[data-testid="maintenance-credentials-stored"]').exists()).toBe(true)
+      expect(wrapper.find('[data-testid="backup-can-delete-warning"]').exists()).toBe(false)
+      await submitForm(wrapper)
+      expect(savedBody()).not.toHaveProperty('maintenance_credentials')
+      expect(savedBody()).not.toHaveProperty('remove_maintenance_credentials')
+
+      vi.mocked(api).mockClear()
+      await wrapper.find('[data-testid="remove-maintenance-credentials"]').trigger('click')
+      await wrapper.vm.$nextTick()
+      expect(wrapper.find('#maint-s3-access-key').exists()).toBe(false)
+      expect(wrapper.find('[data-testid="backup-can-delete-warning"]').exists()).toBe(true)
+      await submitForm(wrapper)
+      expect(savedBody()).toMatchObject({ remove_maintenance_credentials: true })
+      expect(savedBody()).not.toHaveProperty('maintenance_credentials')
+    })
+  })
+
+  it('clones a local destination as SFTP with its path and retention', async () => {
+    const local = { ...s3Destination, name: 'NAS', type: 'local', config: JSON.stringify({ path: '/mnt/backup' }) } as Destination
+    const { wrapper } = await mountPage(DestinationSheet, {
+      props: { open: true, destination: null, cloneFrom: local },
+      stubs: { AsyncCombobox: true, Tooltip: true, TooltipTrigger: true, TooltipContent: true },
+    })
+    await selectType(wrapper, 'sftp')
+    expect((wrapper.find('#sftp-path').element as HTMLInputElement).value).toBe('/mnt/backup')
+
+    await wrapper.find('#sftp-host').setValue('nas.example.com')
+    await wrapper.find('#sftp-user').setValue('backup')
+    await wrapper.find('#sftp-password').setValue('secret')
+    await submitForm(wrapper)
+    expect(savedBody()).toMatchObject({ type: 'sftp', retention_daily: 7, retention_agent_id: 'a1' })
+    expect(JSON.parse(String(savedBody()?.config))).toMatchObject({ host: 'nas.example.com', path: '/mnt/backup' })
+  })
+
   it('updates a destination keeping the stored credentials when left blank', async () => {
     const wrapper = await openSheet(s3Destination)
     await wrapper.find('#dest-name').setValue('Offsite 2')
