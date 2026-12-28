@@ -55,7 +55,7 @@ type RouterConfig struct {
 	Challenges    repositories.TwoFactorChallengeRepository
 	RecoveryCodes repositories.RecoveryCodeRepository
 
-	// APITokens holds the read-only API tokens (ADR 0027), and
+	// APITokens holds the API tokens (ADR 0027, scopes in ADR 0030), and
 	// APITokenValidator authenticates requests made with one. When
 	// APITokenValidator is nil, API tokens are refused.
 	APITokens         repositories.APITokenRepository
@@ -252,14 +252,21 @@ func NewRouter(cfg RouterConfig) *chi.Mux {
 		// admin-only, because destinations and policies decide what runs on
 		// the agents and where their data goes. Objects have no owner, so a
 		// write open to "user" would be a write on every agent.
+		//
+		// API tokens (ADR 0030) reach these routes as far as their scope
+		// allows (requiredAPITokenScope): read for GET, operate for the
+		// routes in apiTokenOperateRoutes, write for everything else. The
+		// routes that manage accounts and credentials take a session only
+		// (RequireSession). Every change made with a token is audited.
 		r.Group(func(r chi.Router) {
 			r.Use(Authenticate(cfg.AuthService, cfg.APITokenValidator))
+			r.Use(auditAPITokenWrites(cfg.Audit, cfg.Logger))
 
 			r.Get("/dashboard", dashboardHandler.Get)
 			r.Get("/version", versionHandler.Get)
 
 			r.Get("/users/me", userHandler.GetMe)
-			r.Patch("/users/me", userHandler.UpdateMe)
+			r.With(RequireSession).Patch("/users/me", userHandler.UpdateMe)
 
 			// API tokens (ADR 0027): each user manages their own, from a
 			// session only.
@@ -270,10 +277,10 @@ func NewRouter(cfg RouterConfig) *chi.Mux {
 			// Two-factor self-service enrollment. These live under /api/v1/auth
 			// so the refresh cookie (scoped to /api/v1/auth) reaches Verify.
 			r.Get("/auth/2fa/status", twoFactorHandler.Status)
-			r.Post("/auth/2fa/setup", twoFactorHandler.Setup)
-			r.Post("/auth/2fa/verify", twoFactorHandler.Verify)
-			r.Post("/auth/2fa/disable", twoFactorHandler.Disable)
-			r.Post("/auth/2fa/recovery-codes/regenerate", twoFactorHandler.RegenerateRecoveryCodes)
+			r.With(RequireSession).Post("/auth/2fa/setup", twoFactorHandler.Setup)
+			r.With(RequireSession).Post("/auth/2fa/verify", twoFactorHandler.Verify)
+			r.With(RequireSession).Post("/auth/2fa/disable", twoFactorHandler.Disable)
+			r.With(RequireSession).Post("/auth/2fa/recovery-codes/regenerate", twoFactorHandler.RegenerateRecoveryCodes)
 
 			// Agents
 			r.Get("/agents", agentHandler.List)
@@ -339,28 +346,36 @@ func NewRouter(cfg RouterConfig) *chi.Mux {
 				r.With(RequireSession).Get("/api-tokens", apiTokenHandler.ListAll)
 				r.With(RequireSession).Delete("/api-tokens/{id}", apiTokenHandler.Revoke)
 
-				// User management
-				r.Get("/users", userHandler.List)
-				r.Post("/users", userHandler.Create)
-				r.Get("/users/{id}", userHandler.GetByID)
-				r.Patch("/users/{id}", userHandler.Update)
-				r.Delete("/users/{id}", userHandler.Delete)
-				r.Post("/users/{id}/2fa/reset", twoFactorHandler.AdminReset)
-				r.Post("/users/{id}/password", userHandler.SetPassword)
+				// Accounts and credentials, from a session only (ADR 0030):
+				// users and their passwords, OIDC providers, and SMTP, which
+				// carries password reset links. A token, whatever its scope,
+				// can neither create an account nor take one over.
+				r.Group(func(r chi.Router) {
+					r.Use(RequireSession)
 
-				// OIDC provider configuration (multiple providers supported)
-				r.Get("/settings/oidc", settingsHandler.ListOIDC)
-				r.Post("/settings/oidc", settingsHandler.CreateOIDC)
-				r.Get("/settings/oidc/{id}", settingsHandler.GetOIDCByID)
-				r.Put("/settings/oidc/{id}", settingsHandler.UpdateOIDC)
-				r.Delete("/settings/oidc/{id}", settingsHandler.DeleteOIDC)
+					// User management
+					r.Get("/users", userHandler.List)
+					r.Post("/users", userHandler.Create)
+					r.Get("/users/{id}", userHandler.GetByID)
+					r.Patch("/users/{id}", userHandler.Update)
+					r.Delete("/users/{id}", userHandler.Delete)
+					r.Post("/users/{id}/2fa/reset", twoFactorHandler.AdminReset)
+					r.Post("/users/{id}/password", userHandler.SetPassword)
 
-				// SMTP configuration
-				r.Get("/settings/smtp", settingsHandler.GetSMTP)
-				r.Put("/settings/smtp", settingsHandler.UpsertSMTP)
-				// Test sends reach out to a server of the admin's choice: rate
-				// limited so they cannot become a way to send mail or requests.
-				r.With(RateLimit(NewRateLimiter(5, time.Minute))).Post("/settings/smtp/test", settingsHandler.TestSMTP)
+					// OIDC provider configuration (multiple providers supported)
+					r.Get("/settings/oidc", settingsHandler.ListOIDC)
+					r.Post("/settings/oidc", settingsHandler.CreateOIDC)
+					r.Get("/settings/oidc/{id}", settingsHandler.GetOIDCByID)
+					r.Put("/settings/oidc/{id}", settingsHandler.UpdateOIDC)
+					r.Delete("/settings/oidc/{id}", settingsHandler.DeleteOIDC)
+
+					// SMTP configuration
+					r.Get("/settings/smtp", settingsHandler.GetSMTP)
+					r.Put("/settings/smtp", settingsHandler.UpsertSMTP)
+					// Test sends reach out to a server of the admin's choice: rate
+					// limited so they cannot become a way to send mail or requests.
+					r.With(RateLimit(NewRateLimiter(5, time.Minute))).Post("/settings/smtp/test", settingsHandler.TestSMTP)
+				})
 
 				// Webhook configuration
 				r.Get("/settings/webhook", settingsHandler.GetWebhook)

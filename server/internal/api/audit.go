@@ -36,6 +36,7 @@ func logAuditDirect(
 		Details:      string(detailsJSON),
 		IPAddress:    clientIP(r),
 	}
+	setAPITokenAuditFields(r.Context(), entry)
 	if err := repo.Create(r.Context(), entry); err != nil {
 		logger.Error("audit log write failed",
 			zap.String("action", action),
@@ -88,6 +89,7 @@ func logAudit(
 		Details:      string(detailsJSON),
 		IPAddress:    clientIP(r), // resolved by RealIP when behind a trusted proxy
 	}
+	setAPITokenAuditFields(r.Context(), entry)
 
 	if err := repo.Create(r.Context(), entry); err != nil {
 		logger.Error("audit log write failed",
@@ -126,6 +128,10 @@ type auditLogResponse struct {
 	Details      map[string]any `json:"details"`
 	IPAddress    string         `json:"ip_address"`
 	CreatedAt    string         `json:"created_at"`
+	// APITokenID and APITokenName identify the API token the request was
+	// made with; null and "" for a session.
+	APITokenID   *string `json:"api_token_id"`
+	APITokenName string  `json:"api_token_name"`
 }
 
 func auditLogToResponse(e *db.AuditLog) auditLogResponse {
@@ -134,7 +140,14 @@ func auditLogToResponse(e *db.AuditLog) auditLogResponse {
 	if err := json.Unmarshal([]byte(e.Details), &details); err != nil || details == nil {
 		details = map[string]any{}
 	}
+	var tokenID *string
+	if e.APITokenID != nil {
+		id := e.APITokenID.String()
+		tokenID = &id
+	}
 	return auditLogResponse{
+		APITokenID:   tokenID,
+		APITokenName: e.APITokenName,
 		ID:           e.ID.String(),
 		UserID:       e.UserID.String(),
 		UserEmail:    e.UserEmail,
@@ -154,6 +167,7 @@ func auditLogToResponse(e *db.AuditLog) auditLogResponse {
 //	user_id            — filter by user UUID
 //	action             — prefix filter, e.g. "policy." or exact "snapshot.restore"
 //	resource_type      — exact match
+//	api_token_id       - entries written for requests made with that API token
 //	from, to           — RFC3339 timestamps for created_at range
 func (h *AuditHandler) List(w http.ResponseWriter, r *http.Request) {
 	opts := paginationOpts(r)
@@ -174,6 +188,14 @@ func (h *AuditHandler) List(w http.ResponseWriter, r *http.Request) {
 	}
 	if rt := r.URL.Query().Get("resource_type"); rt != "" {
 		filter.ResourceType = rt
+	}
+	if raw := r.URL.Query().Get("api_token_id"); raw != "" {
+		id, err := uuid.Parse(raw)
+		if err != nil {
+			ErrBadRequest(w, "invalid api_token_id")
+			return
+		}
+		filter.APITokenID = &id
 	}
 
 	if fromStr := r.URL.Query().Get("from"); fromStr != "" {

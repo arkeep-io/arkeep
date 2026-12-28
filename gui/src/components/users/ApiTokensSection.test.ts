@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createPinia, setActivePinia } from 'pinia'
 import { mountPage, settle } from '@/test/mount'
 import { api } from '@/services/api'
-import type { ApiToken } from '@/types'
+import { useAuthStore } from '@/stores/auth'
+import type { ApiToken, User } from '@/types'
 import ApiTokensSection from './ApiTokensSection.vue'
 
 vi.mock('@/services/api', async (importActual) => ({
@@ -19,17 +21,20 @@ const existing: ApiToken = {
   created_at: '2026-11-23T10:00:00Z',
 }
 
-// openSection mounts the section with the given tokens; creating a token
-// answers with a new one.
-async function openSection(tokens: ApiToken[]) {
+// openSection mounts the section with the given tokens, signed in with role;
+// creating a token answers with a new one.
+async function openSection(tokens: ApiToken[], role: 'admin' | 'user' = 'user') {
   vi.mocked(api).mockImplementation((url: string, opts?: any) => {
     if (url === '/api/v1/users/me/api-tokens' && opts?.method === 'POST') {
-      return Promise.resolve({ data: { ...existing, id: 't2', name: opts.body.name, token: 'ark_secret-token-value' } })
+      return Promise.resolve({ data: { ...existing, id: 't2', name: opts.body.name, scope: opts.body.scope, token: 'ark_secret-token-value' } })
     }
     if (url === '/api/v1/users/me/api-tokens') return Promise.resolve({ data: tokens })
     return Promise.resolve(undefined)
   })
-  const { wrapper } = await mountPage(ApiTokensSection, { attachTo: document.body })
+  const pinia = createPinia()
+  setActivePinia(pinia)
+  useAuthStore().user = { id: 'u1', email: 'jane@example.com', display_name: 'Jane', role } as User
+  const { wrapper } = await mountPage(ApiTokensSection, { attachTo: document.body, pinia })
   return wrapper
 }
 
@@ -81,7 +86,7 @@ describe('ApiTokensSection', () => {
 
     expect(api).toHaveBeenCalledWith('/api/v1/users/me/api-tokens', {
       method: 'POST',
-      body: { name: 'HA', expires_in_days: 365 },
+      body: { name: 'HA', scope: 'read', expires_in_days: 365 },
     })
     expect(wrapper.find('[data-testid="created-api-token"]').text()).toBe('ark_secret-token-value')
 
@@ -110,7 +115,7 @@ describe('ApiTokensSection', () => {
       const expected = new Date(2026, 10, 17).toLocaleDateString(undefined, { dateStyle: 'long' })
       expect(document.body.textContent).toContain(`The token will expire on ${expected}.`)
       await click(wrapper, 'Create')
-      expect(postBody()).toEqual({ name: 'HA', expires_in_days: 7 })
+      expect(postBody()).toEqual({ name: 'HA', scope: 'read', expires_in_days: 7 })
     })
 
     it('says a token without expiry never expires', async () => {
@@ -121,7 +126,7 @@ describe('ApiTokensSection', () => {
 
       expect(document.body.textContent).toContain('The token will never expire.')
       await click(wrapper, 'Create')
-      expect(postBody()).toEqual({ name: 'HA', expires_in_days: null })
+      expect(postBody()).toEqual({ name: 'HA', scope: 'read', expires_in_days: null })
     })
 
     it('requires a date for a custom expiry', async () => {
@@ -152,7 +157,48 @@ describe('ApiTokensSection', () => {
       const expected = new Date(2026, 10, 20).toLocaleDateString(undefined, { dateStyle: 'long' })
       expect(wrapper.find('#api-token-expiry-date').text()).toContain(expected)
       await click(wrapper, 'Create')
-      expect(postBody()).toEqual({ name: 'HA', expires_at: new Date(2026, 10, 20, 23, 59, 59).toISOString() })
+      expect(postBody()).toEqual({ name: 'HA', scope: 'read', expires_at: new Date(2026, 10, 20, 23, 59, 59).toISOString() })
+    })
+  })
+
+  describe('scope', () => {
+    it('shows the scope of each token', async () => {
+      const wrapper = await openSection([existing, { ...existing, id: 't3', name: 'Ansible', scope: 'write' }], 'admin')
+
+      expect(wrapper.findAll('[data-testid="api-token-scope"]').map((b) => b.text())).toEqual(['Read', 'Write'])
+    })
+
+    it('tells a user that their role creates read tokens only', async () => {
+      const wrapper = await openSection([])
+      await click(wrapper, 'Create token')
+
+      const help = wrapper.find('[data-testid="api-token-scope-help"]').text()
+      expect(help).toContain('It cannot change anything or start a job.')
+      expect(help).toContain('Your role can create read tokens only.')
+    })
+
+    it('lets an admin create a write token and says what it may do', async () => {
+      const wrapper = await openSection([], 'admin')
+      await click(wrapper, 'Create token')
+      await choose(wrapper, 'api-token-scope', 'write')
+      await wrapper.find('#api-token-name').setValue('Ansible')
+
+      const help = wrapper.find('[data-testid="api-token-scope-help"]').text()
+      expect(help).toContain('Keep it as safe as an admin password.')
+      expect(help).toContain('No token can manage users, passwords, two-factor authentication, API tokens, OIDC or SMTP.')
+      await click(wrapper, 'Create')
+      expect(postBody()).toEqual({ name: 'Ansible', scope: 'write', expires_in_days: 365 })
+    })
+
+    it('lets an admin create an operate token', async () => {
+      const wrapper = await openSection([], 'admin')
+      await click(wrapper, 'Create token')
+      await choose(wrapper, 'api-token-scope', 'operate')
+      await wrapper.find('#api-token-name').setValue('CI')
+
+      expect(wrapper.find('[data-testid="api-token-scope-help"]').text()).toContain('It cannot change the configuration.')
+      await click(wrapper, 'Create')
+      expect(postBody()).toEqual({ name: 'CI', scope: 'operate', expires_in_days: 365 })
     })
   })
 

@@ -68,6 +68,7 @@ describe the architecture as implemented and are marked **Accepted**.
 | [0024](0024-publish-the-home-assistant-app-with-a-deploy-key-and-images-only-the-release-can-write.md) | Publish the Home Assistant app with a deploy key, and images only the release can write | Accepted |
 | [0025](0025-publish-the-helm-chart-only-on-ghcr.md) | Publish the Helm chart only on GHCR | Accepted |
 | [0026](0026-repair-repositories-from-the-gui-under-a-destination-maintenance-mode.md) | Repair repositories from the GUI under a destination maintenance mode | Accepted |
-| [0027](0027-read-only-api-tokens-for-programs-that-read-the-api.md) | Read-only API tokens for programs that read the API | Accepted |
+| [0027](0027-read-only-api-tokens-for-programs-that-read-the-api.md) | Read-only API tokens for programs that read the API | Superseded by [0030](0030-scoped-api-tokens-read-operate-and-write.md) |
 | [0028](0028-refresh-gui-pages-from-change-events-published-by-the-repositories.md) | Refresh GUI pages from change events published by the repositories | Accepted |
 | [0029](0029-translate-the-gui-with-vue-i18n.md) | Translate the GUI with vue-i18n, English as the source locale | Proposed |
+| [0030](0030-scoped-api-tokens-read-operate-and-write.md) | Scoped API tokens: read, operate and write | Accepted |
