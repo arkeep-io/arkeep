@@ -1040,8 +1040,6 @@ func (q *queueFixture) jobDestinations(job *db.Job) map[uuid.UUID]repositories.J
 	return out
 }
 
-// TestTriggerNow_SkipsDisabledDestination: a disabled destination of the policy
-// takes no part in the backup and does not appear in the job.
 // TestBackupPayload_ExcludeOptions verifies a policy's exclusion options are
 // sent to the agent in the backup payload, and left out of it when unset.
 func TestBackupPayload_ExcludeOptions(t *testing.T) {
@@ -1123,6 +1121,8 @@ func TestBackupPayload_ExcludeOptions(t *testing.T) {
 	}
 }
 
+// TestTriggerNow_SkipsDisabledDestination: a disabled destination of the policy
+// takes no part in the backup and does not appear in the job.
 func TestTriggerNow_SkipsDisabledDestination(t *testing.T) {
 	q := newQueueFixture(t)
 	ctx := context.Background()

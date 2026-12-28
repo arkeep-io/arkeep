@@ -69,6 +69,11 @@ type backupPayload struct {
 	ExcludeCaches    bool     `json:"exclude_caches,omitempty"`
 	ExcludeIfPresent []string `json:"exclude_if_present,omitempty"`
 	OneFileSystem    bool     `json:"one_file_system,omitempty"`
+	// LimitUploadKiB and LimitDownloadKiB are the policy's transfer rate
+	// limits in KiB/s, which replace the agent's default for this backup.
+	// Omitted when 0, so the agent keeps its default.
+	LimitUploadKiB   int `json:"limit_upload_kib,omitempty"`
+	LimitDownloadKiB int `json:"limit_download_kib,omitempty"`
 }
 
 // destinationPayload carries the resolved details of a single backup target.
@@ -884,6 +889,10 @@ func (s *Scheduler) startBackup(ctx context.Context, job *db.Job, policy *db.Pol
 		ExcludeCaches:    policy.ExcludeCaches,
 		ExcludeIfPresent: excludeIfPresent,
 		OneFileSystem:    policy.OneFileSystem,
+		// A row written outside the API with a negative value must not
+		// reach restic, which would reject the flag and fail the backup.
+		LimitUploadKiB:   max(policy.LimitUploadKiB, 0),
+		LimitDownloadKiB: max(policy.LimitDownloadKiB, 0),
 	}
 
 	payloadBytes, err := json.Marshal(payload)

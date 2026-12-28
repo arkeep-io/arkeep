@@ -57,7 +57,10 @@ import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useDebounceFn } from '@vueuse/core'
 import * as z from 'zod'
-import { integerInRange, isHttpURL, MAX_HOOK_TIMEOUT_SECS, MIN_REPO_PASSWORD_LENGTH } from '@/lib/validation'
+import {
+  integerInRange, isHttpURL, MAX_HOOK_TIMEOUT_SECS, MAX_RATE_LIMIT_KIB, MIN_REPO_PASSWORD_LENGTH,
+  RATE_UNITS, splitRateKiB, type RateUnit,
+} from '@/lib/validation'
 
 const authStore = useAuthStore()
 const { t } = useI18n()
@@ -305,7 +308,25 @@ const schema = z.object({
   notify_on_success: z.enum(['inherit', 'always', 'never']),
   notify_on_failure: z.enum(['inherit', 'always', 'never']),
   healthcheck_url: z.string().trim().refine(v => v === '' || isHttpURL(v), { error: () => t('policySheet.validation.httpUrl') }),
+  // Transfer rate limits, typed as an amount in a unit and sent in KiB/s.
+  // 0 keeps the agent's default.
+  limit_upload: integerInRange(0, MAX_RATE_LIMIT_KIB),
+  limit_upload_unit: z.enum(['KiB', 'MiB']),
+  limit_download: integerInRange(0, MAX_RATE_LIMIT_KIB),
+  limit_download_unit: z.enum(['KiB', 'MiB']),
 }).superRefine((data, ctx) => {
+  // The amount's own rule allows MAX_RATE_LIMIT_KIB; in MiB/s the bound is
+  // lower. Mirrors validateRateLimit on the server, which sees KiB/s.
+  for (const dir of ['limit_upload', 'limit_download'] as const) {
+    const factor = RATE_UNITS[data[`${dir}_unit`]]
+    if (data[dir] * factor > MAX_RATE_LIMIT_KIB) {
+      ctx.addIssue({
+        code: 'custom',
+        path: [dir],
+        message: t('validation.wholeNumberBetween', { min: 0, max: MAX_RATE_LIMIT_KIB / factor }),
+      })
+    }
+  }
   // A docker-volume row keeps its ticked volumes outside the form values
   // (selectedVolumes); a name typed in the manual fallback input is its path.
   data.sources.forEach((s, idx) => {
@@ -591,6 +612,13 @@ const { value: oneFileSystem } = useField<boolean>('one_file_system')
 // Resume of backups interrupted by an agent disconnection.
 const { value: resumeInterrupted } = useField<boolean>('resume_interrupted')
 
+// Transfer rate limits of the policy's backups.
+const { value: limitUpload, errorMessage: limitUploadError } = useField<number | ''>('limit_upload')
+const { value: limitUploadUnit } = useField<RateUnit>('limit_upload_unit')
+const { value: limitDownload, errorMessage: limitDownloadError } = useField<number | ''>('limit_download')
+const { value: limitDownloadUnit } = useField<RateUnit>('limit_download_unit')
+const RATE_UNIT_NAMES = Object.keys(RATE_UNITS) as RateUnit[]
+
 // Per-policy override of the global notification toggles.
 const { value: notifyOnSuccess } = useField<NotifyOverride>('notify_on_success')
 const { value: notifyOnFailure } = useField<NotifyOverride>('notify_on_failure')
@@ -642,6 +670,10 @@ function defaultValues(): FormValues {
     notify_on_success: 'inherit',
     notify_on_failure: 'inherit',
     healthcheck_url: '',
+    limit_upload: 0,
+    limit_upload_unit: 'KiB',
+    limit_download: 0,
+    limit_download_unit: 'KiB',
   }
 }
 
@@ -804,6 +836,16 @@ function populateForm(p: Policy, asClone = false) {
     notify_on_success: p.notify_on_success,
     notify_on_failure: p.notify_on_failure,
     healthcheck_url: p.healthcheck_url ?? '',
+    ...(() => {
+      const up = splitRateKiB(p.limit_upload_kib ?? 0)
+      const down = splitRateKiB(p.limit_download_kib ?? 0)
+      return {
+        limit_upload: up.amount,
+        limit_upload_unit: up.unit,
+        limit_download: down.amount,
+        limit_download_unit: down.unit,
+      }
+    })(),
   } as unknown as FormValues)
 
   const match = SCHEDULE_PRESETS.value.find(s => s.value === p.schedule)
@@ -875,6 +917,8 @@ const onSubmit = handleSubmit(async (values) => {
       resume_interrupted: values.resume_interrupted,
       notify_on_success: values.notify_on_success,
       notify_on_failure: values.notify_on_failure,
+      limit_upload_kib: values.limit_upload * RATE_UNITS[values.limit_upload_unit],
+      limit_download_kib: values.limit_download * RATE_UNITS[values.limit_download_unit],
     }
     // Admin only on the server. Non-admins leave it out, so editing or cloning
     // a policy whose URL an admin set doesn't get refused.
@@ -1535,6 +1579,57 @@ function onOpenChange(value: boolean) {
             </div>
             <Switch :model-value="resumeInterrupted ?? true"
               @update:model-value="resumeInterrupted = $event" />
+          </div>
+
+          <!-- Transfer rate limits -->
+          <Separator />
+          <div class="space-y-3">
+            <div>
+              <p class="text-sm font-medium">{{ t('policySheet.bandwidth') }}</p>
+              <p class="text-muted-foreground text-xs">
+                {{ t('policySheet.bandwidthHelp') }}
+              </p>
+            </div>
+            <div class="space-y-1.5">
+              <div class="flex items-center justify-between gap-4">
+                <Label for="limit-upload" class="text-sm font-normal">{{ t('policySheet.uploadLimit') }}</Label>
+                <div class="flex gap-2">
+                  <Input id="limit-upload" v-model="limitUpload" type="number" min="0" class="w-28"
+                    :class="limitUploadError ? 'border-destructive focus-visible:ring-destructive/30' : ''" />
+                  <Select :model-value="limitUploadUnit" @update:model-value="limitUploadUnit = $event as RateUnit">
+                    <SelectTrigger id="limit-upload-unit" class="w-24">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem v-for="u in RATE_UNIT_NAMES" :key="u" :value="u">
+                        {{ t('policySheet.rateUnit', { unit: u }) }}
+                      </SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+              </div>
+              <FieldError v-if="limitUploadError">{{ limitUploadError }}</FieldError>
+            </div>
+            <div class="space-y-1.5">
+              <div class="flex items-center justify-between gap-4">
+                <Label for="limit-download" class="text-sm font-normal">{{ t('policySheet.downloadLimit') }}</Label>
+                <div class="flex gap-2">
+                  <Input id="limit-download" v-model="limitDownload" type="number" min="0" class="w-28"
+                    :class="limitDownloadError ? 'border-destructive focus-visible:ring-destructive/30' : ''" />
+                  <Select :model-value="limitDownloadUnit" @update:model-value="limitDownloadUnit = $event as RateUnit">
+                    <SelectTrigger id="limit-download-unit" class="w-24">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem v-for="u in RATE_UNIT_NAMES" :key="u" :value="u">
+                        {{ t('policySheet.rateUnit', { unit: u }) }}
+                      </SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+              </div>
+              <FieldError v-if="limitDownloadError">{{ limitDownloadError }}</FieldError>
+            </div>
           </div>
 
           <!-- Per-policy notification override -->

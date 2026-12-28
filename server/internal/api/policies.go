@@ -80,14 +80,18 @@ type policyResponse struct {
 	OneFileSystem    bool   `json:"one_file_system"`
 	// ResumeInterrupted: resume a backup automatically when the agent reconnects
 	// after having disconnected mid-run.
-	ResumeInterrupted bool                        `json:"resume_interrupted"`
-	NotifyOnSuccess   string                      `json:"notify_on_success"`
-	NotifyOnFailure   string                      `json:"notify_on_failure"`
-	HealthcheckURL    string                      `json:"healthcheck_url"`
-	Destinations      []policyDestinationResponse `json:"destinations"`
-	LastRunAt         *string                     `json:"last_run_at"`
-	NextRunAt         *string                     `json:"next_run_at"`
-	CreatedAt         string                      `json:"created_at"`
+	ResumeInterrupted bool   `json:"resume_interrupted"`
+	NotifyOnSuccess   string `json:"notify_on_success"`
+	NotifyOnFailure   string `json:"notify_on_failure"`
+	HealthcheckURL    string `json:"healthcheck_url"`
+	// LimitUploadKiB / LimitDownloadKiB: transfer rate limits of the
+	// policy's backups in KiB/s; 0 keeps the agent's default.
+	LimitUploadKiB   int                         `json:"limit_upload_kib"`
+	LimitDownloadKiB int                         `json:"limit_download_kib"`
+	Destinations     []policyDestinationResponse `json:"destinations"`
+	LastRunAt        *string                     `json:"last_run_at"`
+	NextRunAt        *string                     `json:"next_run_at"`
+	CreatedAt        string                      `json:"created_at"`
 	// RecentJobs holds the policy's latest backup runs, newest first. Only
 	// the list endpoint fills it; it is omitted elsewhere.
 	RecentJobs []policyRecentJobResponse `json:"recent_jobs,omitempty"`
@@ -147,6 +151,8 @@ func policyToResponse(p *db.Policy, destinations []repositories.PolicyDestinatio
 		NotifyOnSuccess:   p.NotifyOnSuccess,
 		NotifyOnFailure:   p.NotifyOnFailure,
 		HealthcheckURL:    p.HealthcheckURL,
+		LimitUploadKiB:    p.LimitUploadKiB,
+		LimitDownloadKiB:  p.LimitDownloadKiB,
 		Destinations:      make([]policyDestinationResponse, len(destinations)),
 		CreatedAt:         p.CreatedAt.UTC().Format(time.RFC3339),
 	}
@@ -284,8 +290,12 @@ type createPolicyRequest struct {
 	NotifyOnSuccess string `json:"notify_on_success"`
 	NotifyOnFailure string `json:"notify_on_failure"`
 	// HealthcheckURL is an optional Healthchecks.io ping URL (admin only).
-	HealthcheckURL string                    `json:"healthcheck_url"`
-	Destinations   []destinationEntryRequest `json:"destinations"`
+	HealthcheckURL string `json:"healthcheck_url"`
+	// LimitUploadKiB / LimitDownloadKiB are optional transfer rate limits in
+	// KiB/s: omitted or 0 keeps the agent's default.
+	LimitUploadKiB   int                       `json:"limit_upload_kib"`
+	LimitDownloadKiB int                       `json:"limit_download_kib"`
+	Destinations     []destinationEntryRequest `json:"destinations"`
 }
 
 // destinationEntryRequest represents a single destination entry in a create/update request.
@@ -376,6 +386,8 @@ func (h *PolicyHandler) Create(w http.ResponseWriter, r *http.Request) {
 		NotifyOnSuccess:   req.NotifyOnSuccess,
 		NotifyOnFailure:   req.NotifyOnFailure,
 		HealthcheckURL:    req.HealthcheckURL,
+		LimitUploadKiB:    req.LimitUploadKiB,
+		LimitDownloadKiB:  req.LimitDownloadKiB,
 	}
 
 	if err := h.repo.CreateWithDestinations(r.Context(), policy, dests); err != nil {
@@ -523,6 +535,8 @@ type updatePolicyRequest struct {
 	NotifyOnSuccess   *string                   `json:"notify_on_success"`
 	NotifyOnFailure   *string                   `json:"notify_on_failure"`
 	HealthcheckURL    *string                   `json:"healthcheck_url"`
+	LimitUploadKiB    *int                      `json:"limit_upload_kib"`
+	LimitDownloadKiB  *int                      `json:"limit_download_kib"`
 	Destinations      []destinationEntryRequest `json:"destinations"`
 }
 
@@ -664,6 +678,20 @@ func (h *PolicyHandler) Update(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		policy.HealthcheckURL = *req.HealthcheckURL
+	}
+	if req.LimitUploadKiB != nil {
+		if err := validateRateLimit(*req.LimitUploadKiB); err != nil {
+			ErrBadRequest(w, "limit_upload_kib: "+err.Error())
+			return
+		}
+		policy.LimitUploadKiB = *req.LimitUploadKiB
+	}
+	if req.LimitDownloadKiB != nil {
+		if err := validateRateLimit(*req.LimitDownloadKiB); err != nil {
+			ErrBadRequest(w, "limit_download_kib: "+err.Error())
+			return
+		}
+		policy.LimitDownloadKiB = *req.LimitDownloadKiB
 	}
 	if req.ExcludePatterns != nil {
 		policy.ExcludePatterns = normalizeJSONArray(*req.ExcludePatterns)
@@ -879,6 +907,26 @@ func validateCreatePolicy(req *createPolicyRequest) error {
 		if err := healthcheck.ValidateURL(req.HealthcheckURL); err != nil {
 			return err
 		}
+	}
+	if err := validateRateLimit(req.LimitUploadKiB); err != nil {
+		return errors.New("limit_upload_kib: " + err.Error())
+	}
+	if err := validateRateLimit(req.LimitDownloadKiB); err != nil {
+		return errors.New("limit_download_kib: " + err.Error())
+	}
+	return nil
+}
+
+// maxRateLimitKiB is the largest transfer rate limit of a policy, in KiB/s
+// (10 GiB/s), the bound the agent applies to its own default
+// (restic.MaxLimitKiB). Mirrored in the GUI as MAX_RATE_LIMIT_KIB.
+const maxRateLimitKiB = 10 * 1024 * 1024
+
+// validateRateLimit checks a policy transfer rate limit in KiB/s: 0 (the
+// agent's default) up to maxRateLimitKiB.
+func validateRateLimit(kib int) error {
+	if kib < 0 || kib > maxRateLimitKiB {
+		return fmt.Errorf("must be between 0 (the agent's default) and %d KiB/s", maxRateLimitKiB)
 	}
 	return nil
 }
