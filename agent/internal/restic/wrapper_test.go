@@ -146,6 +146,84 @@ func TestBuildBackupArgs_Host(t *testing.T) {
 	}
 }
 
+// TestBuildBackupArgs_ExcludeOptions verifies each of the policy's exclusion
+// options becomes its restic flag before "--", that unset options add
+// nothing, and that --one-file-system is left out on Windows, where restic
+// fails the backup with it.
+func TestBuildBackupArgs_ExcludeOptions(t *testing.T) {
+	tests := []struct {
+		name string
+		opts BackupOptions
+		goos string
+		want []string // flags expected between "backup --json" and "--"
+	}{
+		{
+			name: "none set",
+			opts: BackupOptions{},
+			goos: "linux",
+			want: []string{},
+		},
+		{
+			name: "exclude caches",
+			opts: BackupOptions{ExcludeCaches: true},
+			goos: "linux",
+			want: []string{"--exclude-caches"},
+		},
+		{
+			name: "exclude if present, once per entry",
+			opts: BackupOptions{ExcludeIfPresent: []string{".nobackup", "CACHEDIR.TAG:Signature: 8a477f597d28d172789f06886806bc55"}},
+			goos: "linux",
+			want: []string{
+				"--exclude-if-present", ".nobackup",
+				"--exclude-if-present", "CACHEDIR.TAG:Signature: 8a477f597d28d172789f06886806bc55",
+			},
+		},
+		{
+			name: "one file system",
+			opts: BackupOptions{OneFileSystem: true},
+			goos: "linux",
+			want: []string{"--one-file-system"},
+		},
+		{
+			name: "one file system is left out on windows",
+			opts: BackupOptions{OneFileSystem: true, ExcludeCaches: true},
+			goos: "windows",
+			want: []string{"--use-fs-snapshot", "--exclude-caches"},
+		},
+		{
+			name: "all together, after the patterns",
+			opts: BackupOptions{
+				ExcludePatterns:  []string{"*.tmp"},
+				ExcludeCaches:    true,
+				ExcludeIfPresent: []string{".nobackup"},
+				OneFileSystem:    true,
+			},
+			goos: "linux",
+			want: []string{
+				"--exclude", "*.tmp",
+				"--exclude-caches",
+				"--exclude-if-present", ".nobackup",
+				"--one-file-system",
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tt.opts.Sources = []string{"/data"}
+			args := buildBackupArgs(tt.opts, tt.goos)
+			end := slices.Index(args, "--")
+			if end == -1 {
+				t.Fatalf("expected a \"--\" end-of-options marker in args, got %v", args)
+			}
+			if got := args[2:end]; !slices.Equal(got, tt.want) {
+				t.Errorf("flags = %q, want %q", got, tt.want)
+			}
+			assertSourcesAfterEndOfOptions(t, args, tt.opts.Sources)
+		})
+	}
+}
+
 func TestBuildStdinBackupArgs_Host(t *testing.T) {
 	opts := StdinBackupOptions{Command: "pg_dump mydb", Filename: "pgdump", Host: "nas-home"}
 	args := buildStdinBackupArgs(opts, nil, "linux")

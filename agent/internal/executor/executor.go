@@ -99,6 +99,11 @@ type backupPayload struct {
 	Tags            []string               `json:"tags"`
 	ExcludePatterns []string               `json:"exclude_patterns"`
 	CommandSources  []commandSourcePayload `json:"command_sources"`
+	// ExcludeCaches, ExcludeIfPresent and OneFileSystem are passed to restic
+	// as --exclude-caches, --exclude-if-present and --one-file-system.
+	ExcludeCaches    bool     `json:"exclude_caches,omitempty"`
+	ExcludeIfPresent []string `json:"exclude_if_present,omitempty"`
+	OneFileSystem    bool     `json:"one_file_system,omitempty"`
 }
 
 // retentionSweepPayload is the JSON payload for a standalone JOB_TYPE_FORGET
@@ -789,10 +794,13 @@ func (e *Executor) executeBackup(ctx context.Context, job JobAssignment, sink Lo
 
 		if len(sources) > 0 {
 			opts := restic.BackupOptions{
-				Sources:         sources,
-				Tags:            payload.Tags,
-				ExcludePatterns: translateExcludePatterns(payload.ExcludePatterns, e.dockerHostRoot),
-				Host:            e.hostname,
+				Sources:          sources,
+				Tags:             payload.Tags,
+				ExcludePatterns:  translateExcludePatterns(payload.ExcludePatterns, e.dockerHostRoot),
+				ExcludeCaches:    payload.ExcludeCaches,
+				ExcludeIfPresent: payload.ExcludeIfPresent,
+				OneFileSystem:    payload.OneFileSystem,
+				Host:             e.hostname,
 			}
 
 			result, err := e.wrapper.Backup(ctx, d, opts, onProgress)

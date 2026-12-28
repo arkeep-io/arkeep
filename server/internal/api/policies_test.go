@@ -946,6 +946,113 @@ func TestPolicyHandler_NotifyOverride(t *testing.T) {
 	})
 }
 
+// TestPolicyHandler_ExcludeOptions locks the create/update contract for the
+// exclude_caches, exclude_if_present and one_file_system options.
+func TestPolicyHandler_ExcludeOptions(t *testing.T) {
+	body := func(agentID string) map[string]any {
+		return map[string]any{
+			"name":          "exclude-policy",
+			"agent_id":      agentID,
+			"schedule":      "@daily",
+			"sources":       `[{"type":"directory","path":"/data"}]`,
+			"repo_password": "supersecret",
+		}
+	}
+	type policyBody struct {
+		ID               string `json:"id"`
+		ExcludeCaches    bool   `json:"exclude_caches"`
+		ExcludeIfPresent string `json:"exclude_if_present"`
+		OneFileSystem    bool   `json:"one_file_system"`
+	}
+
+	t.Run("default to off when omitted", func(t *testing.T) {
+		e := newTestEnv(t)
+		agentID := createDBAgent(t, e.deps, "test-agent").ID.String()
+
+		resp := e.post(t, "/api/v1/policies", e.adminToken(t), body(agentID))
+		assertStatus(t, resp, http.StatusCreated)
+
+		var data policyBody
+		decodeData(t, resp, &data)
+		if data.ExcludeCaches || data.OneFileSystem || data.ExcludeIfPresent != "[]" {
+			t.Errorf("options = %+v, want both off and exclude_if_present []", data)
+		}
+	})
+
+	t.Run("stores explicit values on create", func(t *testing.T) {
+		e := newTestEnv(t)
+		agentID := createDBAgent(t, e.deps, "test-agent").ID.String()
+		b := body(agentID)
+		b["exclude_caches"] = true
+		b["exclude_if_present"] = `[".nobackup"]`
+		b["one_file_system"] = true
+
+		resp := e.post(t, "/api/v1/policies", e.adminToken(t), b)
+		assertStatus(t, resp, http.StatusCreated)
+
+		var data policyBody
+		decodeData(t, resp, &data)
+		stored, err := e.deps.policies.GetByID(context.Background(), mustParsePolicyUUID(t, data.ID))
+		if err != nil {
+			t.Fatalf("GetByID: %v", err)
+		}
+		if !stored.ExcludeCaches || !stored.OneFileSystem || stored.ExcludeIfPresent != `[".nobackup"]` {
+			t.Errorf("stored options = %v/%q/%v, want true/[\".nobackup\"]/true",
+				stored.ExcludeCaches, stored.ExcludeIfPresent, stored.OneFileSystem)
+		}
+	})
+
+	t.Run("can be changed and cleared", func(t *testing.T) {
+		e := newTestEnv(t)
+		agentID := createDBAgent(t, e.deps, "test-agent").ID.String()
+		resp := e.post(t, "/api/v1/policies", e.adminToken(t), body(agentID))
+		assertStatus(t, resp, http.StatusCreated)
+		var created policyBody
+		decodeData(t, resp, &created)
+
+		for _, tc := range []struct {
+			on        bool
+			ifPresent string
+			want      string
+		}{
+			{true, `[".nobackup",".git:"]`, `[".nobackup",".git:"]`},
+			{false, "", "[]"},
+		} {
+			resp = e.patch(t, "/api/v1/policies/"+created.ID, e.adminToken(t), map[string]any{
+				"exclude_caches":     tc.on,
+				"exclude_if_present": tc.ifPresent,
+				"one_file_system":    tc.on,
+			})
+			assertStatus(t, resp, http.StatusOK)
+
+			var updated policyBody
+			decodeData(t, resp, &updated)
+			if updated.ExcludeCaches != tc.on || updated.OneFileSystem != tc.on || updated.ExcludeIfPresent != tc.want {
+				t.Errorf("options after PATCH = %+v, want %v/%q/%v", updated, tc.on, tc.want, tc.on)
+			}
+		}
+	})
+
+	t.Run("rejects an exclude_if_present entry without a file name", func(t *testing.T) {
+		for _, v := range []string{`not json`, `[""]`, `["  "]`, `[":header"]`, `[1]`} {
+			e := newTestEnv(t)
+			agentID := createDBAgent(t, e.deps, "test-agent").ID.String()
+			b := body(agentID)
+			b["exclude_if_present"] = v
+			assertStatus(t, e.post(t, "/api/v1/policies", e.adminToken(t), b), http.StatusBadRequest)
+
+			resp := e.post(t, "/api/v1/policies", e.adminToken(t), body(agentID))
+			assertStatus(t, resp, http.StatusCreated)
+			var created policyBody
+			decodeData(t, resp, &created)
+			resp = e.patch(t, "/api/v1/policies/"+created.ID, e.adminToken(t), map[string]any{
+				"exclude_if_present": v,
+			})
+			assertStatus(t, resp, http.StatusBadRequest)
+		}
+	})
+}
+
 func mustParsePolicyUUID(t *testing.T, s string) uuid.UUID {
 	t.Helper()
 	id, err := uuid.Parse(s)
