@@ -1,11 +1,10 @@
 # 0030. Scoped API tokens: read, operate and write
 
-- **Status:** Proposed
-- **Date:** 2026-12-03
+- **Status:** Accepted
+- **Date:** 2026-12-28
 - **Deciders:** Arkeep maintainers
 
-Supersedes [0027](0027-read-only-api-tokens-for-programs-that-read-the-api.md)
-once accepted.
+Supersedes [0027](0027-read-only-api-tokens-for-programs-that-read-the-api.md).
 
 ## Context
 

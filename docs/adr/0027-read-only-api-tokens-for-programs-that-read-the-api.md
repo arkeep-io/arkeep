@@ -1,6 +1,6 @@
 # 0027. Read-only API tokens for programs that read the API
 
-- **Status:** Accepted
+- **Status:** Superseded by [0030](0030-scoped-api-tokens-read-operate-and-write.md)
 - **Date:** 2026-11-23
 - **Deciders:** Arkeep maintainers
 
