@@ -217,6 +217,8 @@ However, the endpoint can reveal information about your deployment (number of ag
 
 **Recommendation:** set `ARKEEP_METRICS_TOKEN` (or `--metrics-token`). `/metrics` then answers `401` unless the request carries `Authorization: Bearer <token>`; the token is compared in constant time. Configure the same token in your Prometheus scrape job (`authorization.credentials`).
 
+The per-policy and per-destination metrics (`arkeep_policy_*`, `arkeep_destination_*`) carry policy and destination names, so they are exposed only when a metrics token is set.
+
 You can also, or instead, restrict access at the reverse-proxy or firewall level so only your Prometheus scraper can reach it:
 
 ```nginx
