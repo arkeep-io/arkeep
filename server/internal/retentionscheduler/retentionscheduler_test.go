@@ -4,6 +4,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"reflect"
+	"sort"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -16,6 +19,7 @@ import (
 	"github.com/arkeep-io/arkeep/server/internal/destqueue"
 	"github.com/arkeep-io/arkeep/server/internal/repositories"
 	proto "github.com/arkeep-io/arkeep/shared/proto"
+	"github.com/arkeep-io/arkeep/shared/retention"
 )
 
 // mockStream is a minimal proto.AgentService_StreamJobsServer — enough for
@@ -74,7 +78,7 @@ func newTestEnv(t *testing.T) *testEnv {
 // queue, registered as its retention starter.
 func (e *testEnv) newScheduler(t *testing.T) *RetentionScheduler {
 	t.Helper()
-	s, err := New(e.dests, e.jobs, e.agentMgr, zap.NewNop())
+	s, err := New(e.dests, e.jobs, e.agents, e.agentMgr, zap.NewNop())
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -274,6 +278,11 @@ func TestTriggerNow_Success(t *testing.T) {
 	if payload.RepoPassword != "policy-pass" {
 		t.Errorf("payload repo password = %q, want the attached policy's", payload.RepoPassword)
 	}
+	// The default "policies" scope sends no repository-wide pass at all, so
+	// an agent of any version sweeps exactly the policy tags.
+	if payload.Repository != nil || bytes.Contains(stream.sent[0].Payload, []byte(`"repository"`)) {
+		t.Errorf("payload carries a repository pass for the policies scope: %s", stream.sent[0].Payload)
+	}
 
 	if locks, err := e.dests.ListLocks(context.Background(), []uuid.UUID{dest.ID}); err != nil || len(locks) != 1 || locks[0].JobID != job.ID {
 		t.Errorf("destination locks = %+v, %v; want only %s (busy gate should be held by the dispatched job)", locks, err, job.ID)
@@ -377,5 +386,129 @@ func TestEligible(t *testing.T) {
 				t.Errorf("eligible = %v, want %v", got, tt.want)
 			}
 		})
+	}
+}
+
+// adoptedDestination creates a destination whose repository was imported
+// (its password is on the destination) with the repository retention scope,
+// swept by agent.
+func (e *testEnv) adoptedDestination(t *testing.T, agent *db.Agent) *db.Destination {
+	t.Helper()
+	return e.createDestination(t, "adopted", func(d *db.Destination) {
+		d.RetentionEnabled = true
+		d.RetentionAgentID = &agent.ID
+		d.RetentionDaily = 7
+		d.RepoPassword = "imported-pass"
+		d.RetentionScope = retention.ScopeRepository
+		d.RetentionGroupBy = retention.GroupByHostPaths
+		d.RetentionHosts = `["old-host"]`
+		d.RetentionTags = `["legacy"]`
+	})
+}
+
+// TestTriggerNow_RepositoryScope sweeps a destination adopted from an
+// imported repository with no policy attached yet: the sweep is the
+// repository-wide pass alone, with its own result row.
+func TestTriggerNow_RepositoryScope(t *testing.T) {
+	ctx := context.Background()
+	e := newTestEnv(t)
+	agent := &db.Agent{Name: "retention-agent", Status: "offline", RepositoryRetentionAvailable: true}
+	if err := e.agents.Create(ctx, agent); err != nil {
+		t.Fatalf("create agent: %v", err)
+	}
+	stream := &recordingStream{}
+	e.agentMgr.Register(agent.ID.String(), "host", false, stream)
+	dest := e.adoptedDestination(t, agent)
+
+	s := e.newScheduler(t)
+	job, err := s.TriggerNow(ctx, dest.ID)
+	if err != nil {
+		t.Fatalf("TriggerNow: %v", err)
+	}
+
+	rows, err := e.jobs.ListRetentionTagsByJob(ctx, job.ID)
+	if err != nil {
+		t.Fatalf("ListRetentionTagsByJob: %v", err)
+	}
+	if len(rows) != 1 || rows[0].Tag != "repository:host,paths" {
+		t.Errorf("retention rows = %+v, want one row %q", rows, "repository:host,paths")
+	}
+
+	if len(stream.sent) != 1 {
+		t.Fatalf("assignments sent = %d, want 1", len(stream.sent))
+	}
+	var payload retentionSweepPayload
+	if err := json.Unmarshal(stream.sent[0].Payload, &payload); err != nil {
+		t.Fatalf("unmarshal payload: %v", err)
+	}
+	want := &retention.RepositorySweep{GroupBy: retention.GroupByHostPaths, Hosts: []string{"old-host"}, Tags: []string{"legacy"}}
+	if !reflect.DeepEqual(payload.Repository, want) {
+		t.Errorf("payload repository = %+v, want %+v", payload.Repository, want)
+	}
+	if len(payload.Tags) != 0 || payload.RepoPassword != "imported-pass" || payload.Retention.Daily != 7 {
+		t.Errorf("payload tags %v, password %q, daily %d; want no tags, the destination's password, daily 7",
+			payload.Tags, payload.RepoPassword, payload.Retention.Daily)
+	}
+}
+
+// TestTriggerNow_RepositoryScope_WithPolicies runs the per-policy tags first
+// and the repository-wide pass last, each with its own result row.
+func TestTriggerNow_RepositoryScope_WithPolicies(t *testing.T) {
+	ctx := context.Background()
+	e := newTestEnv(t)
+	agent := &db.Agent{Name: "retention-agent", Status: "offline", RepositoryRetentionAvailable: true}
+	if err := e.agents.Create(ctx, agent); err != nil {
+		t.Fatalf("create agent: %v", err)
+	}
+	stream := &recordingStream{}
+	e.agentMgr.Register(agent.ID.String(), "host", false, stream)
+	dest := e.adoptedDestination(t, agent)
+	policy := &db.Policy{Name: "p", AgentID: agent.ID, Schedule: "@daily", Sources: `[{"type":"directory","path":"/data"}]`, RepoPassword: "imported-pass"}
+	if err := e.policies.Create(ctx, policy); err != nil {
+		t.Fatalf("create policy: %v", err)
+	}
+	if err := e.policies.AddDestination(ctx, &db.PolicyDestination{PolicyID: policy.ID, DestinationID: dest.ID}); err != nil {
+		t.Fatalf("attach policy: %v", err)
+	}
+
+	job, err := e.newScheduler(t).TriggerNow(ctx, dest.ID)
+	if err != nil {
+		t.Fatalf("TriggerNow: %v", err)
+	}
+	rows, _ := e.jobs.ListRetentionTagsByJob(ctx, job.ID)
+	got := make([]string, len(rows))
+	for i, r := range rows {
+		got[i] = r.Tag
+	}
+	sort.Strings(got)
+	if want := []string{"policy:" + policy.ID.String(), "repository:host,paths"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("retention rows = %v, want %v", got, want)
+	}
+	var payload retentionSweepPayload
+	if err := json.Unmarshal(stream.sent[0].Payload, &payload); err != nil {
+		t.Fatalf("unmarshal payload: %v", err)
+	}
+	if len(payload.Tags) != 1 || payload.Repository == nil {
+		t.Errorf("payload tags %v, repository %+v; want the policy tag and the repository pass", payload.Tags, payload.Repository)
+	}
+}
+
+// TestTriggerNow_RepositoryScope_AgentWithoutCapability refuses the sweep
+// rather than send it to an agent that would skip the repository pass and
+// report a success.
+func TestTriggerNow_RepositoryScope_AgentWithoutCapability(t *testing.T) {
+	ctx := context.Background()
+	e := newTestEnv(t)
+	agent := e.createAgent(t, "old-agent")
+	stream := &recordingStream{}
+	e.agentMgr.Register(agent.ID.String(), "host", false, stream)
+	dest := e.adoptedDestination(t, agent)
+
+	_, err := e.newScheduler(t).TriggerNow(ctx, dest.ID)
+	if err == nil || !strings.Contains(err.Error(), "does not support it") {
+		t.Fatalf("TriggerNow error = %v, want the agent refused", err)
+	}
+	if _, total, _ := e.jobs.List(ctx, repositories.ListOptions{Limit: 10}); total != 0 || len(stream.sent) != 0 {
+		t.Errorf("jobs created = %d, assignments sent = %d; want none", total, len(stream.sent))
 	}
 }

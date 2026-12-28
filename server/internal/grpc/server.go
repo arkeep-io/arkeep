@@ -367,6 +367,7 @@ func (s *Server) Register(ctx context.Context, req *proto.RegisterRequest) (*pro
 			existing.Arch = req.Arch
 			existing.DockerAvailable = req.Capabilities != nil && req.Capabilities.Docker
 			existing.RepairAvailable = req.Capabilities != nil && req.Capabilities.Repair
+			existing.RepositoryRetentionAvailable = req.Capabilities != nil && req.Capabilities.RepositoryRetention
 
 			if err := s.agentRepo.Update(ctx, existing); err != nil {
 				logger.Error("register: failed to update agent record", zap.Error(err))
@@ -399,16 +400,17 @@ func (s *Server) Register(ctx context.Context, req *proto.RegisterRequest) (*pro
 	// ID is a UUIDv7 generated in the BeforeCreate hook (see db/models.go).
 	// Default display name is the hostname — the user can rename it in the GUI.
 	agent := &db.Agent{
-		Name:            req.Hostname,
-		Hostname:        req.Hostname,
-		Version:         req.Version,
-		ResticVersion:   req.ResticVersion,
-		RcloneVersion:   req.RcloneVersion,
-		OS:              req.Os,
-		Arch:            req.Arch,
-		Status:          "offline", // transitions to "online" when StreamJobs opens
-		DockerAvailable: req.Capabilities != nil && req.Capabilities.Docker,
-		RepairAvailable: req.Capabilities != nil && req.Capabilities.Repair,
+		Name:                         req.Hostname,
+		Hostname:                     req.Hostname,
+		Version:                      req.Version,
+		ResticVersion:                req.ResticVersion,
+		RcloneVersion:                req.RcloneVersion,
+		OS:                           req.Os,
+		Arch:                         req.Arch,
+		Status:                       "offline", // transitions to "online" when StreamJobs opens
+		DockerAvailable:              req.Capabilities != nil && req.Capabilities.Docker,
+		RepairAvailable:              req.Capabilities != nil && req.Capabilities.Repair,
+		RepositoryRetentionAvailable: req.Capabilities != nil && req.Capabilities.RepositoryRetention,
 	}
 
 	if err := s.agentRepo.Create(ctx, agent); err != nil {
@@ -1311,6 +1313,18 @@ func (s *Server) ReportSnapshotImport(ctx context.Context, req *proto.SnapshotIm
 	}
 	s.agentManager.DeliverSnapshotImport(req)
 	return &proto.SnapshotImportResponse{Ok: true}, nil
+}
+
+// ReportForgetPreview receives the result of a JOB_TYPE_FORGET_PREVIEW
+// request: what the repository-wide retention pass of a destination would
+// keep and remove. It delivers the result to the waiting RequestForgetPreview
+// call via the agent manager.
+func (s *Server) ReportForgetPreview(ctx context.Context, req *proto.ForgetPreviewReport) (*proto.ForgetPreviewResponse, error) {
+	if _, err := s.authenticateAgent(ctx, req.AgentId); err != nil {
+		return nil, err
+	}
+	s.agentManager.DeliverForgetPreview(req)
+	return &proto.ForgetPreviewResponse{Ok: true}, nil
 }
 
 // ReportSnapshotReconcile receives the authoritative list of snapshot IDs still

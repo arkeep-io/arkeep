@@ -585,6 +585,11 @@ func buildForgetArgs(policy RetentionPolicy, tags []string) ([]string, error) {
 	for _, tag := range tags {
 		args = append(args, "--tag", tag)
 	}
+	return appendKeepArgs(args, policy), nil
+}
+
+// appendKeepArgs appends the --keep-* flags of the policy's non-zero rules.
+func appendKeepArgs(args []string, policy RetentionPolicy) []string {
 	if policy.Last > 0 {
 		args = append(args, "--keep-last", fmt.Sprintf("%d", policy.Last))
 	}
@@ -603,7 +608,7 @@ func buildForgetArgs(policy RetentionPolicy, tags []string) ([]string, error) {
 	if policy.Yearly > 0 {
 		args = append(args, "--keep-yearly", fmt.Sprintf("%d", policy.Yearly))
 	}
-	return args, nil
+	return args
 }
 
 // Check modes: how much of the repository restic check reads.
