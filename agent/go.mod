@@ -5,7 +5,7 @@ go 1.27.0
 toolchain go1.27.5
 
 require (
-	github.com/arkeep-io/arkeep/shared v0.0.0-20261202091935-49b93be9b274
+	github.com/arkeep-io/arkeep/shared v0.0.0-20261228150220-9fcdcd589e35
 	github.com/containerd/errdefs v1.0.0
 	github.com/moby/moby/api v1.57.1
 	github.com/moby/moby/client v0.6.4
@@ -48,7 +48,7 @@ require (
 	golang.org/x/net v0.65.0 // indirect
 	golang.org/x/sys v0.51.0 // indirect
 	golang.org/x/text v0.45.0 // indirect
-	google.golang.org/genproto/googleapis/rpc v0.0.0-20261123191846-1e707ab9fbc2 // indirect
+	google.golang.org/genproto/googleapis/rpc v0.0.0-20261221170044-6871568f69e5 // indirect
 )
 
 replace github.com/arkeep-io/arkeep/shared => ../shared
