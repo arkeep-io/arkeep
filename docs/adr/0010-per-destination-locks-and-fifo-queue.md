@@ -17,6 +17,8 @@ locks.
 - Every job holds a **lock per destination** it uses (`destination_locks`):
   **shared** for backups, **exclusive** for retention sweeps and integrity
   checks.
+  Exception: a backup holds a destination **exclusive** until its repository is
+  known to exist (see [Amendments](#amendments)).
 - A job that cannot claim all of its destinations moves to the **`waiting`**
   status instead of being skipped.
 - Waiting jobs form a **FIFO queue per destination**: a job cannot claim a
@@ -51,4 +53,16 @@ locks.
 ## References
 
 - `server/internal/destqueue/`, `server/internal/repositories/destination.go`.
-- Issues #130, #285, #319, #325, #345.
+- Issues #130, #285, #319, #325, #345, #604.
+
+## Amendments
+
+- 2026-12-29 (issue #604): a backup claims a destination whose repository
+  is not known to exist yet (`repo_initialized_at` unset) **exclusive** instead
+  of shared. Every backup of a new repository runs `restic init` first, and two
+  inits at the same time damage the repository for good. The first backups of a
+  new destination therefore run one at a time, across agents too, until one of
+  them has proved the repository exists; after that they share it as before.
+  The agent also serialises `restic init` per repository URL. A waiting first
+  backup counts against the queue timeout, so it fails if the one ahead of it
+  runs longer than that.
