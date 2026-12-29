@@ -36,6 +36,9 @@ var allowedDestEnv = map[string]bool{
 	sftpRcloneEnvPrefix + "KEY_PEM": true,
 	sftpRcloneEnvPrefix + "PASS":    true,
 	sftpKnownHostsEnv:               true,
+	// The host key algorithms of the pinned host keys, so the server presents
+	// one of them (destutil.HostKeyAlgorithms).
+	sftpRcloneEnvPrefix + "HOST_KEY_ALGORITHMS": true,
 }
 
 // filterDestEnv splits env into the allowed variables and the names of the

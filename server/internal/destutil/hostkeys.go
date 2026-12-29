@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"slices"
 	"strings"
 
 	"golang.org/x/crypto/ssh"
@@ -45,6 +46,39 @@ func ParseHostKeys(text string) ([]ssh.PublicKey, error) {
 		return nil, errors.New("no host key found: paste the output of ssh-keyscan")
 	}
 	return keys, nil
+}
+
+// hostKeyAlgorithms maps a pinned host key's type to the host key algorithms
+// that verify with it, in rclone's (golang.org/x/crypto/ssh) names. An RSA key
+// signs with SHA-2 or, on old servers, SHA-1.
+var hostKeyAlgorithms = map[string][]string{
+	ssh.KeyAlgoED25519:  {ssh.KeyAlgoED25519},
+	ssh.KeyAlgoECDSA256: {ssh.KeyAlgoECDSA256},
+	ssh.KeyAlgoECDSA384: {ssh.KeyAlgoECDSA384},
+	ssh.KeyAlgoECDSA521: {ssh.KeyAlgoECDSA521},
+	ssh.KeyAlgoRSA:      {ssh.KeyAlgoRSASHA512, ssh.KeyAlgoRSASHA256, ssh.KeyAlgoRSA},
+}
+
+// HostKeyAlgorithms returns the host key algorithms the SSH client must offer
+// so the server proves itself with one of keys, space separated as rclone's
+// host_key_algorithms option takes them, or "" when no key type is known.
+//
+// Without it the client offers every algorithm it supports, ECDSA first. A
+// server that has an ECDSA key as well then presents that one, and a
+// known_hosts file that pins only its ed25519 key (one line of ssh-keyscan,
+// the common case) rejects the connection: "knownhosts: key mismatch".
+// Security keys (sk-*) and certificates are not host key algorithms the client
+// offers, so they add nothing; with only such keys nothing is restricted.
+func HostKeyAlgorithms(keys []ssh.PublicKey) string {
+	var algos []string
+	for _, k := range keys {
+		for _, a := range hostKeyAlgorithms[k.Type()] {
+			if !slices.Contains(algos, a) {
+				algos = append(algos, a)
+			}
+		}
+	}
+	return strings.Join(algos, " ")
 }
 
 // knownHostsContent builds a known_hosts file trusting keys for host:port.
