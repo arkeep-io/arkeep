@@ -10,7 +10,7 @@
 
 services:
   agent:
-    image: arkeepio/arkeep-agent:v0.14.0
+    image: arkeepio/arkeep-agent:v0.14.1
     container_name: arkeep-agent
     restart: unless-stopped
     environment:
