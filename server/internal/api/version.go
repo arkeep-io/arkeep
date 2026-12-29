@@ -114,7 +114,8 @@ func (h *versionHandler) fetchFromGitHub() string {
 
 // compareServerVersions compares two semver strings (with or without a leading
 // 'v'). Returns -1 if a < b, 0 if a == b, +1 if a > b. Pre-release suffixes
-// (e.g. -rc1) are ignored. Invalid segments are treated as 0.
+// (e.g. -rc1) and build metadata (e.g. +build.5) are ignored, as semver
+// precedence requires. Invalid segments are treated as 0.
 func compareServerVersions(a, b string) int {
 	pa := parseSemverParts(a)
 	pb := parseSemverParts(b)
@@ -131,6 +132,10 @@ func compareServerVersions(a, b string) int {
 
 func parseSemverParts(v string) [3]int {
 	v = strings.TrimPrefix(v, "v")
+	// Build metadata never affects precedence: "0.13.2+build.5" is 0.13.2.
+	// Without this the patch segment ("2+build.5") fails to parse and reads
+	// as 0, so a locally patched build reports an update to its own release.
+	v = strings.SplitN(v, "+", 2)[0]
 	parts := strings.SplitN(v, ".", 3)
 	var out [3]int
 	for i := 0; i < len(parts) && i < len(out); i++ {
