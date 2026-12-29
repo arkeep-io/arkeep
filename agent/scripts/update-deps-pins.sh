@@ -38,9 +38,13 @@ mkdir -m 700 "$GNUPGHOME"
 # release version if it is at least MIN_RELEASE_AGE_DAYS old, else the version
 # already pinned.
 latest_or_current() {
-  curl -fsSL ${GITHUB_TOKEN:+-H "Authorization: Bearer $GITHUB_TOKEN"} \
-    "https://api.github.com/repos/$1/releases/latest" |
-    python3 -c '
+  local release
+  if ! release="$(curl -fsSL ${GITHUB_TOKEN:+-H "Authorization: Bearer $GITHUB_TOKEN"} \
+    "https://api.github.com/repos/$1/releases/latest")"; then
+    echo "error: cannot read the latest release of $1 (on a 403, the anonymous GitHub API rate limit: set GITHUB_TOKEN or try again within the hour)" >&2
+    return 1
+  fi
+  python3 -c '
 import datetime, json, os, sys
 release = json.load(sys.stdin)
 key, pins = sys.argv[1], sys.argv[2]
@@ -53,7 +57,7 @@ if age >= min_age or not os.path.exists(pins):
 else:
     print(f"{key} {latest} is {age} days old, keeping the pinned version", file=sys.stderr)
     print(json.load(open(pins))[key]["version"])
-' "$2" "$out"
+' "$2" "$out" <<<"$release"
 }
 
 restic_version="${1:-$(latest_or_current restic/restic restic)}"
