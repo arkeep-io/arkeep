@@ -11,14 +11,17 @@ vi.mock('ofetch', async (importOriginal) => ({
 vi.mock('@/router', () => ({ router: { push: vi.fn() } }))
 
 const fetchMock = vi.mocked(ofetch)
-const httpError = (status: number) => Object.assign(new Error(String(status)), { status })
+const httpError = (status: number, code?: string) =>
+  Object.assign(new Error(String(status)), { status, data: code ? { error: { code } } : undefined })
 
 // answerRefresh makes /auth/refresh answer with the given outcomes in turn
-// (a token, or an HTTP status to fail with) and /users/me with a user.
-function answerRefresh(...outcomes: (string | number)[]) {
+// (a token, an HTTP status to fail with, or an Error to throw) and /users/me
+// with a user.
+function answerRefresh(...outcomes: (string | number | Error)[]) {
   fetchMock.mockImplementation((async (url: string) => {
     if (url === '/api/v1/users/me') return { data: { id: 'u', email: 'u@example.com', role: 'user' } }
     const next = outcomes.shift()
+    if (next instanceof Error) throw next
     if (typeof next === 'number') throw httpError(next)
     return { data: { access_token: next, expires_in: 900 } }
   }) as never)
@@ -58,6 +61,19 @@ describe('auth store refresh (G-01)', () => {
     expect(await result).toBe(true)
     expect(refreshCalls()).toBe(2)
     expect(auth.accessToken).toBe('t2')
+  })
+
+  it('does not try again when the browser sent no refresh cookie', async () => {
+    // A first visit, or a signed-out browser: the login page must not wait
+    // for, or log, a second refused refresh.
+    answerRefresh(httpError(401, 'no_refresh_token'), 't2')
+    const auth = useAuthStore()
+
+    await auth.initialize()
+
+    expect(refreshCalls()).toBe(1)
+    expect(auth.isInitialized).toBe(true)
+    expect(auth.accessToken).toBeNull()
   })
 
   it('ends the session when the second try is refused too', async () => {

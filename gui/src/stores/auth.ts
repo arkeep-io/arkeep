@@ -159,7 +159,9 @@ export const useAuthStore = defineStore('auth', () => {
         if (err?.status !== 401 && err?.response?.status !== 401) throw err
         // Another tab may have rotated the token a moment ago: once its
         // response has set the new cookie, the browser sends that one.
-        if (attempt === 1) {
+        // Without any cookie (signed out, or a first visit) there is no
+        // session to renew, and a second request would only fail again.
+        if (attempt === 1 && err?.data?.error?.code !== 'no_refresh_token') {
           await new Promise((resolve) => setTimeout(resolve, refreshRetryDelayMs))
           continue
         }
