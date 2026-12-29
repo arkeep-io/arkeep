@@ -122,7 +122,11 @@ async function fetchSMTP() {
     try {
         const res = await api<ApiResponse<SMTPSettings>>('/api/v1/settings/smtp')
         const s = res.data
-        smtpExists.value = true
+        smtpExists.value = s.configured
+        if (!s.configured) {
+            savedBody = null
+            return
+        }
         const stored = {
             ...defaultValues(),
             host: s.host ?? '',
@@ -136,11 +140,8 @@ async function fetchSMTP() {
         }
         resetForm({ values: stored })
         savedBody = savedBodyOf(stored)
-    } catch (e: any) {
-        if (e?.status === 404 || e?.response?.status === 404) {
-            smtpExists.value = false
-            savedBody = null
-        }
+    } catch {
+        // The form stays empty when the settings cannot be loaded.
     } finally {
         loading.value = false
     }

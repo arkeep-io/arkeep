@@ -2,14 +2,20 @@ package api
 
 import (
 	"context"
+	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"go.uber.org/zap"
+
 	"github.com/arkeep-io/arkeep/server/internal/auth"
 	"github.com/arkeep-io/arkeep/server/internal/db"
+	"github.com/arkeep-io/arkeep/server/internal/repositories"
 )
 
 // testBaseURL is the trusted base URL used by tests that expect a reset email
@@ -300,4 +306,83 @@ func TestPasswordReset_Confirm(t *testing.T) {
 		})
 		assertStatus(t, resp, http.StatusBadRequest)
 	})
+}
+
+// barrierResetTokens holds every GetUnusedByHash back until all the expected
+// callers have read the token, so each of them has seen it as unused before any
+// of them can consume it.
+type barrierResetTokens struct {
+	repositories.PasswordResetTokenRepository
+	read *sync.WaitGroup
+}
+
+func (b *barrierResetTokens) GetUnusedByHash(ctx context.Context, hash string) (*db.PasswordResetToken, error) {
+	token, err := b.PasswordResetTokenRepository.GetUnusedByHash(ctx, hash)
+	b.read.Done()
+	b.read.Wait()
+	return token, err
+}
+
+// TestPasswordReset_ConfirmConcurrent checks that a reset link sets one
+// password even when several requests present it at the same time, and that the
+// request answered with success is the one whose password was stored.
+func TestPasswordReset_ConfirmConcurrent(t *testing.T) {
+	e := newTestEnvWithBaseURL(t, testBaseURL)
+	ctx := context.Background()
+	userID := createDBUser(t, e.deps, "race@example.com", "user")
+	const raw = "concurrent-reset-value"
+	if err := e.deps.resets.Create(ctx, &db.PasswordResetToken{
+		UserID:    userID,
+		TokenHash: auth.HashToken(raw),
+		ExpiresAt: time.Now().Add(time.Hour),
+	}); err != nil {
+		t.Fatalf("seed token: %v", err)
+	}
+
+	const requests = 4
+	var read sync.WaitGroup
+	read.Add(requests)
+	h := NewPasswordResetHandler(e.deps.users,
+		&barrierResetTokens{PasswordResetTokenRepository: e.deps.resets, read: &read},
+		e.deps.tokens, e.deps.apiTokens, e.mailer, e.deps.audit, zap.NewNop(), testBaseURL)
+
+	password := func(i int) string { return fmt.Sprintf("new-password-of-request-%d", i) }
+	codes := make([]int, requests)
+	var wg sync.WaitGroup
+	for i := range requests {
+		wg.Go(func() {
+			body := fmt.Sprintf(`{"token":%q,"password":%q}`, raw, password(i))
+			req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/password-reset/confirm", strings.NewReader(body))
+			req.Header.Set("Content-Type", "application/json")
+			rec := httptest.NewRecorder()
+			h.Confirm(rec, req)
+			codes[i] = rec.Code
+		})
+	}
+	wg.Wait()
+
+	user, err := e.deps.users.GetByID(ctx, userID)
+	if err != nil {
+		t.Fatalf("GetByID: %v", err)
+	}
+	succeeded := 0
+	for i, code := range codes {
+		stored := auth.VerifyPassword(password(i), string(user.Password))
+		switch code {
+		case http.StatusOK:
+			succeeded++
+			if !stored {
+				t.Errorf("request %d answered 200 but its password was not kept", i)
+			}
+		case http.StatusBadRequest:
+			if stored {
+				t.Errorf("request %d answered 400 but its password was stored", i)
+			}
+		default:
+			t.Errorf("request %d: status = %d, want 200 or 400", i, code)
+		}
+	}
+	if succeeded != 1 {
+		t.Errorf("%d of %d concurrent confirms succeeded, want 1", succeeded, requests)
+	}
 }

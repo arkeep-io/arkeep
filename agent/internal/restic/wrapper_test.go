@@ -364,10 +364,15 @@ func TestBuildCmd_SFTPRepository(t *testing.T) {
 		Env: map[string]string{
 			"RCLONE_CONFIG_ARKEEPSFTP_TYPE": "sftp",
 			"RCLONE_CONFIG_ARKEEPSFTP_HOST": "backup.example.com",
+			// Set with a pinned host key, so the server presents that key.
+			"RCLONE_CONFIG_ARKEEPSFTP_HOST_KEY_ALGORITHMS": "ssh-ed25519",
 		},
 	}
 
 	cmd := w.buildCmd(context.Background(), dest, []string{"snapshots"})
+	if got := envVar(cmd.Env, "RCLONE_CONFIG_ARKEEPSFTP_HOST_KEY_ALGORITHMS"); got != "ssh-ed25519" {
+		t.Errorf("host key algorithms env not propagated, got %q", got)
+	}
 
 	if !hasRcloneProgramOpt(cmd.Args, "/fake/rclone") {
 		t.Errorf("expected -o %s in args, got %v", rcloneProgramOption("/fake/rclone"), cmd.Args)

@@ -325,6 +325,13 @@ const lockHolderActive = `EXISTS (SELECT 1 FROM jobs WHERE jobs.id = destination
 // claimed. Idempotent for the holder, so a dispatch retried for the same job —
 // DispatchPending re-sending to an agent that just reconnected — never mistakes
 // its own hold for contention.
+//
+// A shared claim takes a destination whose repository is not known to exist
+// yet (repo_initialized_at unset) exclusively: every backup of a new
+// repository runs `restic init` first, and two inits of one repository at the
+// same time damage it for good, whichever agents run them. The first backups
+// of a new destination therefore run one at a time until one of them has
+// proved the repository exists, and side by side from then on.
 func (r *gormDestinationRepository) TryAcquireBusyAll(ctx context.Context, destinationIDs []uuid.UUID, jobID uuid.UUID, mode string) (bool, error) {
 	if len(destinationIDs) == 0 {
 		return true, nil
@@ -364,9 +371,24 @@ func (r *gormDestinationRepository) TryAcquireBusyAll(ctx context.Context, desti
 			return errBusy
 		}
 
-		conflicts := tx.Model(&db.DestinationLock{}).Where("destination_id IN ? AND job_id <> ?", ids, jobID)
+		// exclusive are the destinations claimed alone: all of them for an
+		// exclusive claim, the ones whose repository may not exist yet for a
+		// shared one (see above).
+		exclusive := ids
 		if mode == db.LockShared {
-			conflicts = conflicts.Where("mode = ?", db.LockExclusive)
+			exclusive = nil
+			if err := tx.Model(&db.Destination{}).
+				Where("id IN ? AND repo_initialized_at IS NULL", ids).
+				Pluck("id", &exclusive).Error; err != nil {
+				return err
+			}
+		}
+
+		// An exclusive claim conflicts with any other hold, a shared one only
+		// with an exclusive hold.
+		conflicts := tx.Model(&db.DestinationLock{}).Where("destination_id IN ? AND job_id <> ?", ids, jobID)
+		if len(exclusive) < len(ids) {
+			conflicts = conflicts.Where("(destination_id IN ? OR mode = ?)", exclusive, db.LockExclusive)
 		}
 		var n int64
 		if err := conflicts.Limit(1).Count(&n).Error; err != nil {
@@ -378,7 +400,11 @@ func (r *gormDestinationRepository) TryAcquireBusyAll(ctx context.Context, desti
 
 		locks := make([]db.DestinationLock, 0, len(ids))
 		for _, id := range ids {
-			locks = append(locks, db.DestinationLock{DestinationID: id, JobID: jobID, Mode: mode, AcquiredAt: now})
+			m := db.LockShared
+			if slices.Contains(exclusive, id) {
+				m = db.LockExclusive
+			}
+			locks = append(locks, db.DestinationLock{DestinationID: id, JobID: jobID, Mode: m, AcquiredAt: now})
 		}
 		return tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&locks).Error
 	})

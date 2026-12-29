@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -63,6 +64,10 @@ func TestDestinationHandler_ListShowsLocks(t *testing.T) {
 	agent := createDBAgent(t, e.deps, "agent")
 	busy := createDBDestination(t, e.deps, "busy", "local")
 	free := createDBDestination(t, e.deps, "free", "local")
+	// Backups share a destination once its repository exists.
+	if err := e.deps.dests.MarkRepoInitialized(ctx, busy.ID, time.Now().UTC()); err != nil {
+		t.Fatalf("mark repository initialized: %v", err)
+	}
 	for range 2 {
 		job := &db.Job{AgentID: agent.ID, Type: "backup", Status: "running"}
 		if err := e.deps.jobs.Create(ctx, job); err != nil {

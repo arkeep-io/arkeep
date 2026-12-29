@@ -46,17 +46,18 @@ func (r *gormPasswordResetTokenRepository) GetUnusedByHash(ctx context.Context, 
 	return &token, nil
 }
 
-// MarkUsed sets the UsedAt timestamp, consuming the token so it cannot be reused.
-// Returns ErrNotFound if no record matches the id.
-func (r *gormPasswordResetTokenRepository) MarkUsed(ctx context.Context, id uuid.UUID) error {
+// Consume marks the token used, only if it is still unused, so of several
+// requests with the same token exactly one succeeds. Returns ErrNotFound for
+// the others.
+func (r *gormPasswordResetTokenRepository) Consume(ctx context.Context, id uuid.UUID) error {
 	result := r.db.WithContext(ctx).
 		Model(&db.PasswordResetToken{}).
-		Where("id = ?", id).
+		Where("id = ? AND used_at IS NULL", id).
 		Update("used_at", gorm.Expr("CURRENT_TIMESTAMP"))
 	if result.Error != nil {
-		return fmt.Errorf("password_reset_tokens: mark used: %w", result.Error)
+		return fmt.Errorf("password_reset_tokens: consume: %w", result.Error)
 	}
-	if result.RowsAffected == 0 {
+	if result.RowsAffected != 1 {
 		return ErrNotFound
 	}
 	return nil

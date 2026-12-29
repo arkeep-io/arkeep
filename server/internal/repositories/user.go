@@ -222,6 +222,22 @@ func (r *gormRefreshTokenRepository) DeleteExpired(ctx context.Context, before t
 	return nil
 }
 
+// Consume permanently removes a refresh token, only if it is still active, so
+// of several requests with the same token exactly one succeeds. Returns
+// ErrNotFound for the others, and for a token revoked meanwhile.
+func (r *gormRefreshTokenRepository) Consume(ctx context.Context, id uuid.UUID) error {
+	result := r.db.WithContext(ctx).
+		Where("id = ? AND revoked_at IS NULL", id).
+		Delete(&db.RefreshToken{})
+	if result.Error != nil {
+		return fmt.Errorf("refresh_tokens: consume: %w", result.Error)
+	}
+	if result.RowsAffected != 1 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 // DeleteByHash permanently removes a refresh token by its SHA-256 hash.
 // If no token matches the hash the call is a no-op — the desired state
 // (token gone) is already met.

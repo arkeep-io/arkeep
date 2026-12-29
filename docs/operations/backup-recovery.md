@@ -372,6 +372,10 @@ environment variable at startup. Store it in a password manager or secrets vault
 
    **SQLite:**
    ```bash
+   # With the server stopped. A write-ahead log left by a server that did not
+   # stop cleanly belongs to the old file: SQLite would replay it into the
+   # restored one and corrupt it.
+   rm -f /var/lib/arkeep/arkeep.db-wal /var/lib/arkeep/arkeep.db-shm
    cp /var/backups/arkeep/arkeep-YYYYMMDD-HHMMSS.db /var/lib/arkeep/arkeep.db
    sqlite3 /var/lib/arkeep/arkeep.db "PRAGMA integrity_check;"
    ```

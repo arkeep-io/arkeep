@@ -45,7 +45,8 @@ const hasMore = ref(false)
 const currentPage = ref(1)
 const displayLabel = ref(props.initialLabel ?? '')
 const root = ref<HTMLElement | null>(null)
-const inputRef = ref<HTMLInputElement | null>(null)
+// The search box is the Input component, whose root element is the <input>.
+const inputRef = ref<{ $el: HTMLInputElement } | null>(null)
 
 watch(() => props.initialLabel, (val) => {
   if (val !== undefined && val !== '') displayLabel.value = val
@@ -87,7 +88,7 @@ function openDropdown() {
   open.value = true
   fetchItems(true)
   // focus input on next tick
-  setTimeout(() => inputRef.value?.focus(), 50)
+  setTimeout(() => inputRef.value?.$el.focus(), 50)
 }
 
 function closeDropdown() {

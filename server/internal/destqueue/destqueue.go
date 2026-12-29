@@ -3,10 +3,11 @@
 //
 // Every job that runs against a destination's repository holds a lock on it
 // (destination_locks, issues #130, #319): backups hold it shared and run side
-// by side, a retention sweep or integrity check holds it exclusive. A job that
-// finds one of its destinations held in a conflicting mode is not skipped: it
-// moves to status "waiting" and this package starts it as soon as all of its
-// destinations can be claimed.
+// by side, a retention sweep or integrity check holds it exclusive. A backup
+// holds it exclusive too while its repository is not known to exist yet
+// (issue #604). A job that finds one of its destinations held in a conflicting
+// mode is not skipped: it moves to status "waiting" and this package starts it
+// as soon as all of its destinations can be claimed.
 //
 // The queue is the set of waiting jobs, ordered by creation time, and it is
 // FIFO per destination: a job may not claim a destination an older waiting job

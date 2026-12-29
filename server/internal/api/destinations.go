@@ -152,8 +152,9 @@ type destinationResponse struct {
 	PolicyCount int64 `json:"policy_count"`
 	// Locks are the jobs currently holding this destination, oldest first,
 	// empty when it is free: backups hold it shared, a retention sweep or
-	// integrity check exclusive (issue #319). Lets the GUI explain why a job
-	// on this destination is waiting.
+	// integrity check exclusive (issue #319), and so does a backup while the
+	// repository is not known to exist yet (issue #604). Lets the GUI explain
+	// why a job on this destination is waiting.
 	Locks []destinationLockResponse `json:"locks"`
 
 	// Maintenance is the destination's maintenance mode (ADR 0026), null when

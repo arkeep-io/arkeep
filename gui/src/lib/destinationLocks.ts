@@ -2,7 +2,8 @@ import type { DestinationLock } from '@/types'
 import { i18n } from '@/i18n'
 
 // A destination is held exclusively by a retention sweep or integrity check,
-// or shared by any number of backups (issue #319).
+// or shared by any number of backups (issue #319). A backup holds it exclusively
+// too while its repository is not known to exist yet (issue #604).
 function isExclusive(locks: DestinationLock[]): boolean {
   return locks.some((l) => l.mode === 'exclusive')
 }
