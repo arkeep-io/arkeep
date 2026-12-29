@@ -235,6 +235,18 @@ func (h *PasswordResetHandler) Confirm(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Consume the token first: of several requests with the same link, only one
+	// gets past this point. Should a later step fail, the user asks for a new link.
+	if err := h.tokens.Consume(ctx, token.ID); err != nil {
+		if errors.Is(err, repositories.ErrNotFound) {
+			ErrBadRequest(w, "invalid or expired token")
+			return
+		}
+		h.logger.Error("password reset: consuming the token failed", zap.Error(err))
+		ErrInternal(w)
+		return
+	}
+
 	hash, err := auth.HashPassword(req.Password)
 	if err != nil {
 		h.logger.Error("password reset: hashing password failed", zap.Error(err))
@@ -249,11 +261,6 @@ func (h *PasswordResetHandler) Confirm(w http.ResponseWriter, r *http.Request) {
 		h.logger.Error("password reset: updating password failed", zap.Error(err))
 		ErrInternal(w)
 		return
-	}
-
-	// Consume the token so the link cannot be reused.
-	if err := h.tokens.MarkUsed(ctx, token.ID); err != nil {
-		h.logger.Warn("password reset: marking token used failed", zap.Error(err))
 	}
 
 	// Invalidate existing sessions and API tokens — a password change should

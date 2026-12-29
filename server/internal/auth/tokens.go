@@ -21,8 +21,9 @@ type tokenIssuer struct {
 }
 
 // RefreshToken validates a refresh token, rotates it, and issues a new token pair.
-// The old token is deleted before issuing the new one — if the issue fails the
-// user must log in again. This prevents replay attacks even on partial failures.
+// The old token is consumed before issuing the new one: if the issue fails the
+// user must log in again. This prevents replay attacks even on partial failures,
+// and of several requests with the same token only one gets a new pair.
 func (p *tokenIssuer) RefreshToken(ctx context.Context, rawToken string) (*TokenPair, error) {
 	tokenHash := hashRefreshToken(rawToken)
 
@@ -34,9 +35,12 @@ func (p *tokenIssuer) RefreshToken(ctx context.Context, rawToken string) (*Token
 		return nil, fmt.Errorf("auth: fetching refresh token: %w", err)
 	}
 
-	// Delete before issuing the new pair — if issue fails the user must re-login.
-	if err := p.tokenRepo.DeleteByHash(ctx, tokenHash); err != nil {
-		return nil, fmt.Errorf("auth: deleting old refresh token: %w", err)
+	// Consume before issuing the new pair: only one request gets past this point.
+	if err := p.tokenRepo.Consume(ctx, stored.ID); err != nil {
+		if isNotFound(err) {
+			return nil, ErrRefreshTokenNotFound
+		}
+		return nil, fmt.Errorf("auth: consuming old refresh token: %w", err)
 	}
 
 	if time.Now().After(stored.ExpiresAt) {

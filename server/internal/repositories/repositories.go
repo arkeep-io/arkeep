@@ -57,6 +57,10 @@ type UserRepository interface {
 type RefreshTokenRepository interface {
 	Create(ctx context.Context, token *db.RefreshToken) error
 	GetByHash(ctx context.Context, hash string) (*db.RefreshToken, error)
+	// Consume deletes an active token so it can be redeemed only once. Returns
+	// ErrNotFound when another request consumed or revoked it first: only the
+	// caller that gets nil may issue new tokens.
+	Consume(ctx context.Context, id uuid.UUID) error
 	DeleteByHash(ctx context.Context, hash string) error
 	RevokeAllForUser(ctx context.Context, userID uuid.UUID) error
 	// RevokeAllForUserExcept revokes every active token except keepHash.
@@ -108,7 +112,9 @@ type PasswordResetTokenRepository interface {
 	// checked by the caller in Go (timezone-safe), mirroring refresh tokens.
 	// Returns ErrNotFound if no unused token matches.
 	GetUnusedByHash(ctx context.Context, hash string) (*db.PasswordResetToken, error)
-	MarkUsed(ctx context.Context, id uuid.UUID) error
+	// Consume marks the token used. Returns ErrNotFound when it was already
+	// used or deleted: only the caller that gets nil may set the password.
+	Consume(ctx context.Context, id uuid.UUID) error
 	// DeleteByUserID removes all reset tokens for a user, invalidating any
 	// outstanding links when a new reset is requested.
 	DeleteByUserID(ctx context.Context, userID uuid.UUID) error
