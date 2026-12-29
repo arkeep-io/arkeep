@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"sync"
 	"testing"
 	"time"
 
@@ -150,4 +151,80 @@ func TestRefreshToken_OIDCSessionDeadline(t *testing.T) {
 			t.Errorf("ExpiresAt = %v, want about %v from now", got.ExpiresAt, refreshTokenDuration)
 		}
 	})
+}
+
+// barrierRefreshTokens holds every GetByHash back until all the expected
+// callers have read the token, so each of them has seen it as valid before any
+// of them can consume it.
+type barrierRefreshTokens struct {
+	repositories.RefreshTokenRepository
+	read *sync.WaitGroup
+}
+
+func (b *barrierRefreshTokens) GetByHash(ctx context.Context, hash string) (*db.RefreshToken, error) {
+	token, err := b.RefreshTokenRepository.GetByHash(ctx, hash)
+	b.read.Done()
+	b.read.Wait()
+	return token, err
+}
+
+// TestRefreshToken_ConcurrentUseIssuesOnePair checks that a refresh token is
+// redeemed once even when several requests present it at the same time.
+func TestRefreshToken_ConcurrentUseIssuesOnePair(t *testing.T) {
+	if err := db.InitEncryption(bytes.Repeat([]byte("k"), 32)); err != nil {
+		t.Fatalf("db.InitEncryption: %v", err)
+	}
+	gdb := dbtest.New(t)
+	users := repositories.NewUserRepository(gdb)
+	tokens := repositories.NewRefreshTokenRepository(gdb)
+	jwtMgr, err := NewJWTManagerGenerated("arkeep-test")
+	if err != nil {
+		t.Fatalf("jwt: %v", err)
+	}
+	ctx := context.Background()
+
+	user := &db.User{Email: "u@example.com", DisplayName: "U", Role: "user", IsActive: true}
+	if err := users.Create(ctx, user); err != nil {
+		t.Fatalf("create user: %v", err)
+	}
+
+	const requests = 4
+	var read sync.WaitGroup
+	read.Add(requests)
+	issuer := &tokenIssuer{
+		userRepo:   users,
+		tokenRepo:  &barrierRefreshTokens{RefreshTokenRepository: tokens, read: &read},
+		jwtManager: jwtMgr,
+	}
+	pair, err := issuer.issueTokenPair(ctx, user.ID, user.Email, user.Role, nil)
+	if err != nil {
+		t.Fatalf("issueTokenPair: %v", err)
+	}
+
+	errs := make([]error, requests)
+	var wg sync.WaitGroup
+	for i := range requests {
+		wg.Go(func() { _, errs[i] = issuer.RefreshToken(ctx, pair.RefreshToken) })
+	}
+	wg.Wait()
+
+	succeeded := 0
+	for i, err := range errs {
+		switch {
+		case err == nil:
+			succeeded++
+		case !errors.Is(err, ErrRefreshTokenNotFound):
+			t.Errorf("request %d: error = %v, want ErrRefreshTokenNotFound", i, err)
+		}
+	}
+	if succeeded != 1 {
+		t.Errorf("%d of %d concurrent refreshes succeeded, want 1", succeeded, requests)
+	}
+	var active int64
+	if err := gdb.Model(&db.RefreshToken{}).Where("user_id = ? AND revoked_at IS NULL", user.ID).Count(&active).Error; err != nil {
+		t.Fatalf("count tokens: %v", err)
+	}
+	if active != 1 {
+		t.Errorf("user has %d active refresh tokens, want 1", active)
+	}
 }
