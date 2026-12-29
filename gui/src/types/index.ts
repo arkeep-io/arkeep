@@ -569,6 +569,7 @@ export interface Notification {
 
 // SMTPSettings maps to the smtp.* keys in the settings table.
 export interface SMTPSettings {
+  configured: boolean // false until SMTP settings are saved; the rest is then empty
   host: string
   port: number
   username: string
@@ -581,6 +582,7 @@ export interface SMTPSettings {
 
 // WebhookSettings maps to the webhook.* keys in the settings table.
 export interface WebhookSettings {
+  configured: boolean // false until a webhook is saved; the rest is then empty
   url: string
   secret: string // HMAC signing secret — write-only, returned masked
   enabled: boolean

@@ -22,7 +22,11 @@ async function openPage(webhook: { url: string; enabled: boolean } | null, store
       return Promise.resolve({ data: { ...events, ...stored, server_timezone: 'CET' } })
     }
     if (url === '/api/v1/settings/notification-providers') return Promise.resolve({ data: [] })
-    return webhook ? Promise.resolve({ data: { ...webhook, secret: '***' } }) : Promise.reject({ status: 404 })
+    return Promise.resolve({
+      data: webhook
+        ? { configured: true, ...webhook, secret: '***' }
+        : { configured: false, url: '', secret: '', enabled: false },
+    })
   })
   const { wrapper } = await mountPage(NotificationsPage)
   return wrapper

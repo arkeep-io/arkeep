@@ -13,12 +13,18 @@ const saved = {
   from: 'arkeep@example.com', from_name: 'Arkeep', recipients: ['ops@example.com'],
 }
 
-// openPage mounts the page with the stored SMTP settings, or none (404).
+// unset is what the server answers before any SMTP settings are saved.
+const unset = {
+  configured: false, host: '', port: 0, tls: false, username: '', password: '',
+  from: '', from_name: '', recipients: [],
+}
+
+// openPage mounts the page with the stored SMTP settings, or none.
 async function openPage(settings: typeof saved | null) {
   vi.mocked(api).mockReset().mockImplementation((_url: string, opts?: { method?: string }) => {
     if (opts?.method === 'PUT') return Promise.resolve({ data: {} })
-    if (!settings) return Promise.reject({ status: 404 })
-    return Promise.resolve({ data: settings })
+    if (!settings) return Promise.resolve({ data: unset })
+    return Promise.resolve({ data: { configured: true, password: '***', ...settings } })
   })
   const { wrapper } = await mountPage(SMTPPage)
   return wrapper
@@ -32,6 +38,14 @@ function putBody() {
 describe('SMTPPage', () => {
   beforeEach(() => {
     vi.mocked(api).mockReset()
+  })
+
+  it('shows an empty form and the notice when nothing is configured', async () => {
+    const wrapper = await openPage(null)
+
+    expect((wrapper.find('#smtp-host').element as HTMLInputElement).value).toBe('')
+    expect((wrapper.find('#smtp-port').element as HTMLInputElement).value).toBe('587')
+    expect(wrapper.text()).toContain('No SMTP server configured yet')
   })
 
   it('requires the host and sender and sends nothing', async () => {

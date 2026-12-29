@@ -140,12 +140,9 @@ async function fetchSettings(): Promise<NotificationSettings> {
 async function fetchWebhook(): Promise<WebhookSettings | null> {
     try {
         const res = await api<ApiResponse<WebhookSettings>>('/api/v1/settings/webhook')
-        webhookExists.value = true
-        return res.data
-    } catch (e: any) {
-        if (e?.status === 404 || e?.response?.status === 404) {
-            webhookExists.value = false
-        }
+        webhookExists.value = res.data.configured
+        return res.data.configured ? res.data : null
+    } catch {
         return null
     }
 }
