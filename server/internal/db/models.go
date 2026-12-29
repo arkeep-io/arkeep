@@ -360,13 +360,18 @@ type Destination struct {
 
 // Destination lock modes (issue #319). A backup holds its destinations shared:
 // restic's own lock for a backup is non-exclusive, so backups run side by side.
-// A retention sweep or an integrity check holds its destination exclusive.
+// A retention sweep or an integrity check holds its destination exclusive, and
+// so does a backup while the destination's repository is not known to exist yet
+// (RepoInitializedAt unset): two `restic init` runs at the same time damage it
+// (issue #604).
 const (
 	LockShared    = "shared"
 	LockExclusive = "exclusive"
 )
 
-// LockModeFor returns the mode a job of jobType holds its destinations in.
+// LockModeFor returns the mode a job of jobType claims its destinations in.
+// TryAcquireBusyAll turns a shared claim into an exclusive hold for a
+// destination whose repository is not known to exist yet.
 func LockModeFor(jobType string) string {
 	if jobType == "backup" {
 		return LockShared

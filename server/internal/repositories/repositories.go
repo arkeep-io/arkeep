@@ -320,6 +320,10 @@ type DestinationRepository interface {
 	// destinations shared and run side by side; a retention sweep or an
 	// integrity check holds its destination exclusive.
 	//
+	// A shared claim still takes a destination whose repository is not known to
+	// exist yet exclusive, so the first backups of a new repository never run
+	// `restic init` at the same time (issue #604).
+	//
 	// TryAcquireBusyAll claims every listed destination for jobID in mode
 	// (db.LockShared, db.LockExclusive) in one transaction, or none of them
 	// (issue #285): a job never holds part of what it needs while waiting for
