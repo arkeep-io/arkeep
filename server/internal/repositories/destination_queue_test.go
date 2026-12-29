@@ -96,6 +96,10 @@ func TestTryAcquireBusyAll_Modes(t *testing.T) {
 		if err := destRepo.Create(ctx, d); err != nil {
 			t.Fatalf("create destination: %v", err)
 		}
+		// Backups share a destination once its repository exists.
+		if err := destRepo.MarkRepoInitialized(ctx, d.ID, time.Now().UTC()); err != nil {
+			t.Fatalf("mark repository initialized: %v", err)
+		}
 	}
 	newJob := func(jobType string) *db.Job {
 		t.Helper()
@@ -150,6 +154,81 @@ func TestTryAcquireBusyAll_Modes(t *testing.T) {
 	}
 	if got := busyHolder(t, destRepo, free.ID); got != "" {
 		t.Errorf("free destination holder = %q, want none: a refused claim must take nothing", got)
+	}
+}
+
+// TestTryAcquireBusyAll_NewRepositoryClaimedAlone: a backup takes a
+// destination whose repository is not known to exist exclusively, because
+// two `restic init` runs of one repository at the same time damage it. Once a
+// backup has proved the repository exists, backups share it again.
+func TestTryAcquireBusyAll_NewRepositoryClaimedAlone(t *testing.T) {
+	gdb := newTestDB(t)
+	destRepo := NewDestinationRepository(gdb)
+	jobRepo := NewJobRepository(gdb)
+	agentRepo := NewAgentRepository(gdb)
+	ctx := context.Background()
+
+	agent := newTestAgentForRetention(t, agentRepo, "agent")
+	fresh := &db.Destination{Name: "fresh", Type: "local", Config: "{}", Enabled: true}
+	known := &db.Destination{Name: "known", Type: "local", Config: "{}", Enabled: true}
+	for _, d := range []*db.Destination{fresh, known} {
+		if err := destRepo.Create(ctx, d); err != nil {
+			t.Fatalf("create destination: %v", err)
+		}
+	}
+	if err := destRepo.MarkRepoInitialized(ctx, known.ID, time.Now().UTC()); err != nil {
+		t.Fatalf("mark repository initialized: %v", err)
+	}
+	newJob := func() *db.Job {
+		t.Helper()
+		j := &db.Job{AgentID: agent.ID, Type: "backup", Status: "running"}
+		if err := jobRepo.Create(ctx, j); err != nil {
+			t.Fatalf("create job: %v", err)
+		}
+		time.Sleep(2 * time.Millisecond)
+		return j
+	}
+	claim := func(j *db.Job, dests ...*db.Destination) bool {
+		t.Helper()
+		ok, err := destRepo.TryAcquireBusyAll(ctx, idsOf(dests...), j.ID, db.LockShared)
+		if err != nil {
+			t.Fatalf("TryAcquireBusyAll: %v", err)
+		}
+		return ok
+	}
+
+	first, second, third := newJob(), newJob(), newJob()
+	if !claim(first, fresh, known) {
+		t.Fatal("first backup on a new repository: want granted")
+	}
+	locks, err := destRepo.ListLocks(ctx, idsOf(fresh, known))
+	if err != nil {
+		t.Fatalf("ListLocks: %v", err)
+	}
+	modes := map[uuid.UUID]string{}
+	for _, l := range locks {
+		modes[l.DestinationID] = l.Mode
+	}
+	if modes[fresh.ID] != db.LockExclusive || modes[known.ID] != db.LockShared {
+		t.Errorf("modes = %v, want the new repository exclusive and the known one shared", modes)
+	}
+	if claim(second, fresh) {
+		t.Error("second backup on the new repository while the first holds it = true, want false")
+	}
+	if !claim(third, known) {
+		t.Error("backup on the known repository next to the first = false, want true")
+	}
+
+	// The first backup proves the repository exists and ends: backups share
+	// the destination from then on.
+	if err := destRepo.MarkRepoInitialized(ctx, fresh.ID, time.Now().UTC()); err != nil {
+		t.Fatalf("mark repository initialized: %v", err)
+	}
+	if err := jobRepo.UpdateStatus(ctx, first.ID, "succeeded", nil, nil, ""); err != nil {
+		t.Fatalf("finish first: %v", err)
+	}
+	if !claim(second, fresh) || !claim(third, fresh) {
+		t.Error("two backups on the repository once it exists: want both granted")
 	}
 }
 

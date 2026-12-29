@@ -123,7 +123,19 @@ func (e *env) agent(name string) *db.Agent {
 	return a
 }
 
+// dest creates a destination whose repository already exists, so backups
+// hold it shared.
 func (e *env) dest(name string) *db.Destination {
+	e.t.Helper()
+	d := e.newDest(name)
+	if err := e.dests.MarkRepoInitialized(context.Background(), d.ID, time.Now().UTC()); err != nil {
+		e.t.Fatalf("mark repository initialized: %v", err)
+	}
+	return d
+}
+
+// newDest creates a destination whose repository does not exist yet.
+func (e *env) newDest(name string) *db.Destination {
 	e.t.Helper()
 	d := &db.Destination{Name: name, Type: "local", Config: "{}", Enabled: true}
 	if err := e.dests.Create(context.Background(), d); err != nil {
@@ -393,6 +405,41 @@ func TestEnqueue_ReleasesHeldGates(t *testing.T) {
 	}
 	if got := e.holders(d); len(got) != 0 {
 		t.Errorf("holders = %v, want none once the job is queued", got)
+	}
+}
+
+// The first backups of a destination whose repository does not exist yet
+// start one at a time: each would run `restic init`, and two inits of one
+// repository at the same time damage it.
+func TestDrain_BackupsOfNewRepositoryStartOneAtATime(t *testing.T) {
+	e := newEnv(t)
+	a := e.agent("a")
+	b := e.agent("b")
+	d := e.newDest("d")
+	first := e.waitingJobOfType(a, "backup", d)
+	second := e.waitingJobOfType(b, "backup", d)
+
+	starter := &fakeStarter{t: t, jobs: e.jobs, dests: e.dests}
+	q := e.queue(agentSet{a.ID.String(): true, b.ID.String(): true}, starter)
+	q.Drain(context.Background())
+
+	if got := e.status(first); got != "pending" {
+		t.Errorf("first backup status = %q, want \"pending\" (started)", got)
+	}
+	if got := e.status(second); got != "waiting" {
+		t.Errorf("second backup status = %q, want \"waiting\" while the first creates the repository", got)
+	}
+
+	// The first backup created the repository and ended: the second starts.
+	if err := e.dests.MarkRepoInitialized(context.Background(), d.ID, time.Now().UTC()); err != nil {
+		t.Fatalf("mark repository initialized: %v", err)
+	}
+	if err := e.jobs.UpdateStatus(context.Background(), first.ID, "succeeded", nil, nil, ""); err != nil {
+		t.Fatalf("finish first: %v", err)
+	}
+	q.Drain(context.Background())
+	if got := e.status(second); got != "pending" {
+		t.Errorf("second backup status = %q, want \"pending\" once the repository exists", got)
 	}
 }
 
