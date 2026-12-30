@@ -129,3 +129,28 @@ func TestWithoutCommands(t *testing.T) {
 		})
 	}
 }
+
+func TestSnapshotSources(t *testing.T) {
+	const sources = `[{"type":"directory","path":"/srv"},{"type":"command","path":"PGPASSWORD=x pg_dump db","label":"db"},{"type":"docker-volume","path":"pg"},{"type":"command","path":"mysqldump","label":"shop"}]`
+	tests := []struct {
+		name    string
+		in      string
+		command string
+		want    string
+	}{
+		{"paths without the command sources", sources, "",
+			`[{"type":"directory","path":"/srv"},{"type":"docker-volume","path":"pg"}]`},
+		{"one command source, without its command line", sources, "db",
+			`[{"type":"command","path":"","label":"db"}]`},
+		{"command source no longer in the policy", sources, "gone", `[]`},
+		{"plain paths", `["/etc","/srv"]`, "", `["/etc","/srv"]`},
+		{"not a JSON array", `not json`, "", `[]`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := SnapshotSources(tt.in, tt.command); got != tt.want {
+				t.Errorf("SnapshotSources(%s, %q) = %s, want %s", tt.in, tt.command, got, tt.want)
+			}
+		})
+	}
+}
