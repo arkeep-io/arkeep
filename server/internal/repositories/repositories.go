@@ -274,7 +274,8 @@ type DestinationRepository interface {
 	// unless that is already recorded.
 	MarkRepoInitialized(ctx context.Context, id uuid.UUID, at time.Time) error
 	// ResetRepoInitialized forgets that the destination's repository exists,
-	// so the next backup creates one.
+	// so the next backup creates one, and starts the integrity check coverage
+	// over: CheckRollingNext back to 1, LastFullCoverageAt cleared.
 	ResetRepoInitialized(ctx context.Context, id uuid.UUID) error
 	Delete(ctx context.Context, id uuid.UUID) error
 	List(ctx context.Context, opts ListOptions) ([]db.Destination, int64, error)

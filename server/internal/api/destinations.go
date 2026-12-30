@@ -1059,13 +1059,15 @@ func (h *DestinationHandler) Update(w http.ResponseWriter, r *http.Request) {
 		ErrInternal(w)
 		return
 	}
-	if repoMoved && dest.RepoInitializedAt != nil {
+	if repoMoved {
 		if err := h.repo.ResetRepoInitialized(r.Context(), id); err != nil {
 			h.logger.Error("failed to reset repository state after a location change", zap.String("id", id.String()), zap.Error(err))
 			ErrInternal(w)
 			return
 		}
 		dest.RepoInitializedAt = nil
+		dest.CheckRollingNext = 1
+		dest.LastFullCoverageAt = nil
 	}
 
 	if h.retentionSched != nil {
