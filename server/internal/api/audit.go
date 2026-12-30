@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"time"
@@ -37,7 +38,9 @@ func logAuditDirect(
 		IPAddress:    clientIP(r),
 	}
 	setAPITokenAuditFields(r.Context(), entry)
-	if err := repo.Create(r.Context(), entry); err != nil {
+	// The action is done: record it even if the client has gone away since,
+	// which cancels the request context.
+	if err := repo.Create(context.WithoutCancel(r.Context()), entry); err != nil {
 		logger.Error("audit log write failed",
 			zap.String("action", action),
 			zap.Error(err),
@@ -91,7 +94,9 @@ func logAudit(
 	}
 	setAPITokenAuditFields(r.Context(), entry)
 
-	if err := repo.Create(r.Context(), entry); err != nil {
+	// The action is done: record it even if the client has gone away since,
+	// which cancels the request context.
+	if err := repo.Create(context.WithoutCancel(r.Context()), entry); err != nil {
 		logger.Error("audit log write failed",
 			zap.String("action", action),
 			zap.Error(err),

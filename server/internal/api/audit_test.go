@@ -1,9 +1,52 @@
 package api
 
 import (
+	"context"
 	"net/http"
+	"net/http/httptest"
 	"testing"
+
+	"github.com/google/uuid"
+	"go.uber.org/zap"
+
+	"github.com/arkeep-io/arkeep/server/internal/auth"
+	"github.com/arkeep-io/arkeep/server/internal/repositories"
 )
+
+// TestLogAudit_ClientWentAway checks that an action already carried out is
+// still recorded when the client disconnects before its audit entry is written.
+func TestLogAudit_ClientWentAway(t *testing.T) {
+	userID := uuid.New()
+	claims := &auth.Claims{UserID: userID.String(), Email: "admin@example.com"}
+
+	for _, tt := range []struct {
+		name string
+		log  func(r *http.Request, repo repositories.AuditRepository)
+	}{
+		{"logAudit", func(r *http.Request, repo repositories.AuditRepository) {
+			logAudit(r, repo, zap.NewNop(), "policy.delete", "policy", "p1", nil)
+		}},
+		{"logAuditDirect", func(r *http.Request, repo repositories.AuditRepository) {
+			logAuditDirect(r, repo, zap.NewNop(), userID, claims.Email, "policy.delete", "policy", "p1", nil)
+		}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			deps := newTestDeps(t)
+			ctx, cancel := context.WithCancel(context.WithValue(context.Background(), contextKeyUser, claims))
+			cancel()
+
+			tt.log(httptest.NewRequestWithContext(ctx, http.MethodDelete, "/api/v1/policies/p1", nil), deps.audit)
+
+			entries, _, err := deps.audit.List(context.Background(), repositories.AuditFilter{}, repositories.ListOptions{Limit: 10})
+			if err != nil {
+				t.Fatalf("audit list: %v", err)
+			}
+			if len(entries) != 1 || entries[0].Action != "policy.delete" || entries[0].UserID != userID {
+				t.Errorf("audit entries = %+v, want one policy.delete by %s", entries, userID)
+			}
+		})
+	}
+}
 
 func TestAuditHandler_List(t *testing.T) {
 	t.Run("admin can list audit log", func(t *testing.T) {

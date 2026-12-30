@@ -13,6 +13,7 @@ import (
 
 	"go.uber.org/zap"
 
+	"github.com/arkeep-io/arkeep/server/internal/db"
 	"github.com/arkeep-io/arkeep/server/internal/repositories"
 )
 
@@ -198,5 +199,34 @@ func TestSetupHandler_CompleteIsAudited(t *testing.T) {
 	}
 	if total != 1 || logs[0].Action != "setup.complete" || logs[0].UserEmail != "admin@example.com" {
 		t.Errorf("audit = %+v (total %d), want one setup.complete by admin@example.com", logs, total)
+	}
+}
+
+// leavingUserRepo cancels the request as soon as the user is created: the
+// client goes away before the audit entry is written.
+type leavingUserRepo struct {
+	repositories.UserRepository
+	leave context.CancelFunc
+}
+
+func (r leavingUserRepo) Create(ctx context.Context, user *db.User) error {
+	defer r.leave()
+	return r.UserRepository.Create(ctx, user)
+}
+
+func TestSetupHandler_CompleteIsAuditedWhenClientWentAway(t *testing.T) {
+	deps := newTestDeps(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	h := NewSetupHandler(leavingUserRepo{deps.users, cancel}, deps.audit, zap.NewNop())
+
+	h.Complete(httptest.NewRecorder(), setupRequest(t, "admin@example.com").WithContext(ctx))
+
+	entries, _, err := deps.audit.List(context.Background(), repositories.AuditFilter{Action: "setup.complete"}, repositories.ListOptions{Limit: 10})
+	if err != nil {
+		t.Fatalf("audit list: %v", err)
+	}
+	if len(entries) != 1 {
+		t.Errorf("got %d setup.complete entries, want 1", len(entries))
 	}
 }

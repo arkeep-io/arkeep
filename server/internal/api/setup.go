@@ -1,7 +1,6 @@
 package api
 
 import (
-	"encoding/json"
 	"net/http"
 	"sync"
 	"time"
@@ -144,18 +143,8 @@ func (h *setupHandler) Complete(w http.ResponseWriter, r *http.Request) {
 
 	// logAudit needs an authenticated caller, which setup does not have: the
 	// new admin is recorded as the actor.
-	details, _ := json.Marshal(map[string]any{"name": user.DisplayName})
-	if err := h.audit.Create(r.Context(), &db.AuditLog{
-		UserID:       user.ID,
-		UserEmail:    user.Email,
-		Action:       "setup.complete",
-		ResourceType: "user",
-		ResourceID:   user.ID.String(),
-		Details:      string(details),
-		IPAddress:    clientIP(r),
-	}); err != nil {
-		h.logger.Error("audit log write failed", zap.String("action", "setup.complete"), zap.Error(err))
-	}
+	logAuditDirect(r, h.audit, h.logger, user.ID, user.Email, "setup.complete", "user", user.ID.String(),
+		map[string]any{"name": user.DisplayName})
 
 	Created(w, map[string]string{"message": "setup completed"})
 }
