@@ -43,9 +43,9 @@ function typeIcon(type: string): IconComponent {
 }
 
 function typeIconClass(type: string): string {
-    if (type === 'job_success' || type.endsWith('_stale_resolved')) return 'text-green-500 dark:text-green-400'
-    if (type === 'job_failure') return 'text-destructive'
-    if (type === 'agent_offline' || type.endsWith('_stale')) return 'text-orange-500 dark:text-orange-400'
+    if (type === 'job_success' || type.endsWith('_stale_resolved')) return 'text-status-healthy'
+    if (type === 'job_failure') return 'text-status-failing'
+    if (type === 'agent_offline' || type.endsWith('_stale')) return 'text-status-warning'
     return 'text-muted-foreground'
 }
 

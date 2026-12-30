@@ -392,6 +392,14 @@ const zhCN: MessageSchema = {
     interrupted: '已中断',
     skipped: '已跳过',
   },
+  statusTone: {
+    healthy: '正常',
+    warning: '需要关注',
+    failing: '失败',
+    stale: '已逾期',
+    running: '运行中',
+    idle: '空闲',
+  },
   time: {
     seconds: '{n}秒',
     minutesSeconds: '{m}分 {s}秒',

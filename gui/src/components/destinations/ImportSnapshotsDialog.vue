@@ -106,7 +106,7 @@ const onSubmit = handleSubmit(async (values) => {
                 <CheckCircle2
                     v-else
                     class="size-5 shrink-0"
-                    :class="summary.tone === 'success' ? 'text-green-500' : 'text-muted-foreground'"
+                    :class="summary.tone === 'success' ? 'text-status-healthy' : 'text-muted-foreground'"
                 />
                 <div>
                     <p class="text-sm font-medium">{{ summary.headline }}</p>

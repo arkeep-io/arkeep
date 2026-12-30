@@ -249,7 +249,7 @@ function discard() {
             <p class="mt-1 text-sm text-muted-foreground">
                 {{ t('settingsSmtp.description') }}
             </p>
-            <p v-if="!loading && !smtpExists" class="mt-2 text-xs text-amber-600 dark:text-amber-400">
+            <p v-if="!loading && !smtpExists" class="mt-2 text-xs text-status-warning">
                 {{ t('settingsSmtp.notConfigured') }}
             </p>
         </div>
@@ -275,17 +275,16 @@ function discard() {
             <Transition enter-active-class="transition-all duration-200" enter-from-class="-translate-y-1 opacity-0"
                 leave-active-class="transition-all duration-150" leave-to-class="-translate-y-1 opacity-0">
                 <Alert v-if="success"
-                    class="border-emerald-500/30 bg-emerald-500/5 text-emerald-600 dark:text-emerald-400">
+                    variant="success">
                     <AlertDescription>{{ t('settingsSmtp.saved') }}</AlertDescription>
                 </Alert>
             </Transition>
 
-            <Alert v-if="testResult" :variant="testResult.ok ? 'default' : 'destructive'" data-testid="smtp-test-result"
-                :class="testResult.ok ? 'border-emerald-500/30 bg-emerald-500/5 text-emerald-600 dark:text-emerald-400' : ''">
+            <Alert v-if="testResult" :variant="testResult.ok ? 'success' : 'destructive'" data-testid="smtp-test-result">
                 <AlertDescription>{{ testResult.message }}</AlertDescription>
             </Alert>
             <Alert v-if="testResult?.unsaved" data-testid="smtp-test-unsaved"
-                class="border-amber-500/30 bg-amber-500/5 text-amber-600 dark:text-amber-400">
+                variant="warning">
                 <AlertCircle class="size-4" />
 <AlertDescription>{{ t('settingsSmtp.unsavedWarning') }}</AlertDescription>
             </Alert>

@@ -167,7 +167,7 @@ const submitPassword = passwordForm.handleSubmit(async (values) => {
                         enter-from-class="-translate-y-1 opacity-0" leave-active-class="transition-all duration-150"
                         leave-to-class="-translate-y-1 opacity-0">
                         <Alert v-if="profileSuccess"
-                            class="border-emerald-500/30 bg-emerald-500/5 text-emerald-600 dark:text-emerald-400">
+                            variant="success">
                             <AlertDescription>{{ t('profile.displayNameUpdated') }}</AlertDescription>
                         </Alert>
                     </Transition>
@@ -225,7 +225,7 @@ const submitPassword = passwordForm.handleSubmit(async (values) => {
                         enter-from-class="-translate-y-1 opacity-0" leave-active-class="transition-all duration-150"
                         leave-to-class="-translate-y-1 opacity-0">
                         <Alert v-if="passwordSuccess"
-                            class="border-emerald-500/30 bg-emerald-500/5 text-emerald-600 dark:text-emerald-400">
+                            variant="success">
                             <AlertDescription>{{ t('profile.passwordUpdated') }}</AlertDescription>
                         </Alert>
                     </Transition>

@@ -11,7 +11,6 @@ import {
     TableHeader,
     TableRow,
 } from '@/components/ui/table'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Alert, AlertDescription } from '@/components/ui/alert'
@@ -37,10 +36,12 @@ import {
     ClipboardList,
 } from '@lucide/vue'
 import RefreshButton from '@/components/shared/RefreshButton.vue'
+import StatusBadge from '@/components/shared/StatusBadge.vue'
+import { agentBadge } from '@/lib/status'
 import { useLiveRefresh, type FetchOptions } from '@/composables/useLiveRefresh'
 import { api, apiErrorMessage } from '@/services/api'
 import { useI18n } from 'vue-i18n'
-import { statusLabel as jobStatusLabel } from '@/lib/jobUtils'
+import { jobBadge } from '@/lib/jobUtils'
 import { wsClient } from '@/services/websocket'
 import type { Agent, AgentStatus, Job, ApiResponse } from '@/types'
 import AgentSheet from '@/components/agents/AgentSheet.vue'
@@ -227,31 +228,6 @@ async function confirmResetIdentity() {
 // Helpers
 // ---------------------------------------------------------------------------
 
-function statusVariant(status: AgentStatus): 'default' | 'secondary' | 'outline' {
-    switch (status) {
-        case 'online': return 'outline'
-        case 'offline': return 'secondary'
-        default: return 'outline'
-    }
-}
-
-function statusClass(status: AgentStatus): string {
-    switch (status) {
-        case 'online': return 'bg-green-500/10 text-green-700 dark:text-green-400 border-green-500/20'
-        case 'unknown': return 'bg-amber-500/10 text-amber-700 dark:text-amber-400 border-amber-500/20'
-        default: return ''
-    }
-}
-
-function agentStatusLabel(status: AgentStatus): string {
-    switch (status) {
-        case 'online': return t('agents.status.online')
-        case 'offline': return t('agents.status.offline')
-        case 'unknown': return t('agents.status.unknown')
-        default: return status
-    }
-}
-
 function formatLastSeen(lastSeenAt: string | null): string {
     if (!lastSeenAt) return '—'
     const date = new Date(lastSeenAt)
@@ -261,27 +237,6 @@ function formatLastSeen(lastSeenAt: string | null): string {
     if (diff < 3600) return t('agents.lastSeenMinutes', { n: Math.floor(diff / 60) })
     if (diff < 86400) return t('agents.lastSeenHours', { n: Math.floor(diff / 3600) })
     return date.toLocaleDateString(locale.value)
-}
-
-function jobStatusVariant(status: string): 'default' | 'secondary' | 'outline' | 'destructive' {
-    switch (status) {
-        case 'succeeded':
-        case 'completed': return 'outline'
-        case 'running': return 'outline'
-        case 'failed': return 'destructive'
-        default: return 'secondary'
-    }
-}
-
-function jobStatusClass(status: string): string {
-    switch (status) {
-        case 'succeeded':
-        case 'completed': return 'bg-green-500/10 text-green-700 dark:text-green-400 border-green-500/20'
-        case 'running': return 'bg-blue-500/10 text-blue-700 dark:text-blue-400 border-blue-500/20'
-        case 'pending': return 'bg-amber-500/10 text-amber-700 dark:text-amber-400 border-amber-500/20'
-        case 'waiting': return 'bg-violet-500/10 text-violet-700 dark:text-violet-400 border-violet-500/20'
-        default: return ''
-    }
 }
 
 function formatDate(date: string | null): string {
@@ -355,15 +310,7 @@ useLiveRefresh((c) => c.type === 'agents' && (c.id === agentId || c.id === ''), 
                     <template v-else-if="mergedAgent">
                         <div class="flex items-center gap-2.5">
                             <h1 class="text-2xl font-semibold tracking-tight">{{ mergedAgent.name }}</h1>
-                            <Badge :variant="statusVariant(mergedAgent.status)" class="gap-1.5"
-                                :class="statusClass(mergedAgent.status)">
-                                <span class="inline-block h-1.5 w-1.5 rounded-full" :class="{
-                                    'bg-emerald-400': mergedAgent.status === 'online',
-                                    'bg-muted-foreground': mergedAgent.status === 'offline',
-                                    'bg-yellow-400': mergedAgent.status === 'unknown',
-                                }" />
-                                {{ agentStatusLabel(mergedAgent.status) }}
-                            </Badge>
+                            <StatusBadge v-bind="agentBadge(mergedAgent.status)" />
                         </div>
                         <p class="mt-0.5 text-sm font-mono text-muted-foreground">
                             {{ mergedAgent.hostname || '—' }}
@@ -399,8 +346,7 @@ useLiveRefresh((c) => c.type === 'agents' && (c.id === agentId || c.id === ''), 
         </Alert>
 
         <!-- Offline banner -->
-        <Alert v-if="!loading && mergedAgent?.status === 'offline'"
-            class="border-amber-500/30 bg-amber-500/5 text-amber-600 dark:text-amber-400">
+        <Alert v-if="!loading && mergedAgent?.status === 'offline'" variant="warning">
             <WifiOff class="h-4 w-4" />
             <AlertDescription>
                 {{ t('agentDetail.offline', { time: formatLastSeen(mergedAgent.last_seen_at) }) }}
@@ -557,9 +503,7 @@ useLiveRefresh((c) => c.type === 'agents' && (c.id === agentId || c.id === ''), 
                                     {{ (job as any).policy_name || job.policy_id }}
                                 </TableCell>
                                 <TableCell>
-                                    <Badge :variant="jobStatusVariant(job.status)" :class="jobStatusClass(job.status)">
-                                        {{ jobStatusLabel(job.status) }}
-                                    </Badge>
+                                    <StatusBadge v-bind="jobBadge(job.status)" />
                                 </TableCell>
                                 <TableCell class="text-sm text-muted-foreground">
                                     {{ formatDate((job as any).started_at) }}

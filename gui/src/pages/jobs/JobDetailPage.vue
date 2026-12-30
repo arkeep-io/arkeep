@@ -31,7 +31,9 @@ import { api, apiErrorMessage } from '@/services/api'
 import { useWebSocket } from '@/services/websocket'
 import { useAuthStore } from '@/stores/auth'
 import type { ApiResponse, Job, JobLog, JobStatus, JobStatusPayload, JobLogPayload, ResticProgressEvent, CheckProgressEvent } from '@/types'
-import { statusVariant, statusClass, statusLabel, statusIcon, formatDate, formatBytes, progressPercent, checkPhaseLabel, checkPercent } from '@/lib/jobUtils'
+import { jobBadge, formatDate, formatBytes, progressPercent, checkPhaseLabel, checkPercent } from '@/lib/jobUtils'
+import StatusBadge from '@/components/shared/StatusBadge.vue'
+import StatusDot from '@/components/shared/StatusDot.vue'
 import LiveDuration from '@/components/shared/LiveDuration.vue'
 import { formatParams } from '@/lib/repair'
 
@@ -64,15 +66,15 @@ const TERMINAL: JobStatus[] = ['succeeded', 'failed', 'cancelled', 'interrupted'
 const terminalSeen = ref(false)
 
 // ---------------------------------------------------------------------------
-// Helpers — statusVariant/statusClass/statusLabel/statusIcon/formatDate/
-//            formatBytes imported from @/lib/jobUtils; durations use LiveDuration
+// Helpers — jobBadge/formatDate/formatBytes imported from @/lib/jobUtils;
+//            durations use LiveDuration
 // ---------------------------------------------------------------------------
 
 // logLevelVariant maps a log level to a Badge variant for visual distinction.
-function logLevelVariant(level: string): 'default' | 'secondary' | 'destructive' | 'outline' {
+function logLevelVariant(level: string): 'secondary' | 'failing' | 'warning' {
     switch (level) {
-        case 'error': return 'destructive'
-        case 'warn': return 'outline'
+        case 'error': return 'failing'
+        case 'warn': return 'warning'
         case 'info':
         default: return 'secondary'
     }
@@ -271,11 +273,7 @@ useLiveRefresh((c) => c.type === 'jobs' && (c.id === jobId || c.id === ''), () =
                 <div>
                     <div class="flex items-center gap-2">
                         <h1 class="text-2xl font-semibold tracking-tight">{{ t('jobDetail.title') }}</h1>
-                        <Badge v-if="job" :variant="statusVariant(job.status)" class="gap-1" :class="statusClass(job.status)">
-                            <component :is="statusIcon(job.status)" class="w-3 h-3"
-                                :class="{ 'animate-spin': job.status === 'running' }" />
-                            {{ statusLabel(job.status) }}
-                        </Badge>
+                        <StatusBadge v-if="job" v-bind="jobBadge(job.status)" />
                     </div>
                     <p class="mt-0.5 text-xs text-muted-foreground font-mono">{{ jobId }}</p>
                 </div>
@@ -366,7 +364,7 @@ useLiveRefresh((c) => c.type === 'jobs' && (c.id === jobId || c.id === ''), () =
             <XCircle class="w-4 h-4" />
             <AlertDescription>{{ job.error }}</AlertDescription>
         </Alert>
-        <Alert v-if="!loading && job?.status === 'cancelled'" class="border-slate-300 dark:border-slate-700">
+        <Alert v-if="!loading && job?.status === 'cancelled'">
             <Ban class="w-4 h-4" />
             <AlertDescription>{{ job.error || t('jobDetail.cancelledMessage') }}</AlertDescription>
         </Alert>
@@ -419,9 +417,7 @@ useLiveRefresh((c) => c.type === 'jobs' && (c.id === jobId || c.id === ''), () =
                             <TableRow v-for="dest in job.destinations" :key="dest.id">
                                 <TableCell class="font-medium">{{ dest.destination_name }}</TableCell>
                                 <TableCell>
-                                    <Badge :variant="statusVariant(dest.status)" :class="statusClass(dest.status)">
-                                        {{ statusLabel(dest.status) }}
-                                    </Badge>
+                                    <StatusBadge v-bind="jobBadge(dest.status)" />
                                     <!-- Why a destination was skipped or failed (e.g. busy gate, issue #290) -->
                                     <p v-if="dest.error" class="mt-1 max-w-md text-xs text-muted-foreground whitespace-normal">
                                         {{ dest.error }}
@@ -462,9 +458,7 @@ useLiveRefresh((c) => c.type === 'jobs' && (c.id === jobId || c.id === ''), () =
                             <TableCell class="font-medium">{{ cmd.destination_name }}</TableCell>
                             <TableCell class="font-mono text-sm">{{ cmd.source_name }}</TableCell>
                             <TableCell>
-                                <Badge :variant="statusVariant(cmd.status)" :class="statusClass(cmd.status)">
-                                    {{ statusLabel(cmd.status) }}
-                                </Badge>
+                                <StatusBadge v-bind="jobBadge(cmd.status)" />
                             </TableCell>
                             <TableCell class="text-sm font-mono text-muted-foreground">
                                 {{ formatBytes(cmd.size_bytes) }}
@@ -498,9 +492,7 @@ useLiveRefresh((c) => c.type === 'jobs' && (c.id === jobId || c.id === ''), () =
                         <TableRow v-for="tag in job.retention_tags" :key="tag.id">
                             <TableCell class="font-mono text-sm">{{ tag.tag }}</TableCell>
                             <TableCell>
-                                <Badge :variant="statusVariant(tag.status)" :class="statusClass(tag.status)">
-                                    {{ statusLabel(tag.status) }}
-                                </Badge>
+                                <StatusBadge v-bind="jobBadge(tag.status)" />
                             </TableCell>
                             <TableCell class="text-sm font-mono text-muted-foreground">
                                 <LiveDuration :started-at="tag.started_at" :ended-at="tag.ended_at" :live="isRunning" />
@@ -516,10 +508,7 @@ useLiveRefresh((c) => c.type === 'jobs' && (c.id === jobId || c.id === ''), () =
             <div class="flex items-center justify-between">
                 <p class="text-sm font-medium">{{ t('jobDetail.progress') }}</p>
                 <div class="flex items-center gap-1.5 text-xs text-muted-foreground">
-                    <span class="relative flex h-2 w-2">
-                        <span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-green-400 opacity-75" />
-                        <span class="relative inline-flex rounded-full h-2 w-2 bg-green-500" />
-                    </span>
+                    <StatusDot status="running" decorative />
                     {{ t('jobDetail.live') }}
                 </div>
             </div>
@@ -579,7 +568,7 @@ useLiveRefresh((c) => c.type === 'jobs' && (c.id === jobId || c.id === ''), () =
                         </Badge>
                         <span class="break-all leading-relaxed" :class="{
                             'text-destructive': log.level === 'error',
-                            'text-yellow-600 dark:text-yellow-400': log.level === 'warn',
+                            'text-status-warning': log.level === 'warn',
                         }">
                             {{ log.message }}
                         </span>

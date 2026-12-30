@@ -331,7 +331,7 @@ useLiveRefresh('snapshots', fetchSnapshots)
         <Alert v-if="error" variant="destructive">
             <AlertDescription>{{ error }}</AlertDescription>
         </Alert>
-        <Alert v-if="syncMessage" class="border-emerald-500/30 bg-emerald-500/5 text-emerald-600 dark:text-emerald-400">
+        <Alert v-if="syncMessage" variant="success">
             <AlertDescription>{{ syncMessage }}</AlertDescription>
         </Alert>
 

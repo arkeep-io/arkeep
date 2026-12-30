@@ -18,7 +18,6 @@ import {
     DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { Alert, AlertDescription } from '@/components/ui/alert'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import {
@@ -29,6 +28,8 @@ import {
     Eye,
 } from '@lucide/vue'
 import RefreshButton from '@/components/shared/RefreshButton.vue'
+import StatusBadge from '@/components/shared/StatusBadge.vue'
+import { agentBadge } from '@/lib/status'
 import { useLiveRefresh, type FetchOptions } from '@/composables/useLiveRefresh'
 import { requestOrder } from '@/lib/requestOrder'
 import { api, apiErrorMessage } from '@/services/api'
@@ -210,32 +211,6 @@ function openEditSheet(agent: Agent) {
 // Helpers
 // ---------------------------------------------------------------------------
 
-// Maps agent status string to a Badge variant.
-function statusVariant(status: AgentStatus): 'default' | 'secondary' | 'outline' {
-    switch (status) {
-        case 'online': return 'outline'
-        case 'offline': return 'secondary'
-        default: return 'outline'
-    }
-}
-
-function statusClass(status: AgentStatus): string {
-    switch (status) {
-        case 'online': return 'bg-green-500/10 text-green-700 dark:text-green-400 border-green-500/20'
-        case 'unknown': return 'bg-amber-500/10 text-amber-700 dark:text-amber-400 border-amber-500/20'
-        default: return ''
-    }
-}
-
-function statusLabel(status: AgentStatus): string {
-    switch (status) {
-        case 'online': return t('agents.status.online')
-        case 'offline': return t('agents.status.offline')
-        case 'unknown': return t('agents.status.unknown')
-        default: return status
-    }
-}
-
 function formatLastSeen(lastSeenAt: string | null): string {
     if (!lastSeenAt) return '—'
     const date = new Date(lastSeenAt)
@@ -383,14 +358,7 @@ useLiveRefresh('agents', fetchAgents)
                             </TableCell>
                             <TableCell>
                                 <!-- Live status dot + badge -->
-                                <Badge :variant="statusVariant(agent.status)" class="gap-1.5" :class="statusClass(agent.status)">
-                                    <span class="inline-block h-1.5 w-1.5 rounded-full" :class="{
-                                        'bg-emerald-400': agent.status === 'online',
-                                        'bg-muted-foreground': agent.status === 'offline',
-                                        'bg-yellow-400': agent.status === 'unknown',
-                                    }" />
-                                    {{ statusLabel(agent.status) }}
-                                </Badge>
+                                <StatusBadge v-bind="agentBadge(agent.status)" />
                             </TableCell>
                             <TableCell class="text-sm text-muted-foreground">
                                 {{ formatLastSeen(agent.last_seen_at) }}

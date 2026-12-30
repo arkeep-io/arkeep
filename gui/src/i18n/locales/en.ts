@@ -399,6 +399,15 @@ const en = {
     interrupted: 'Interrupted',
     skipped: 'Skipped',
   },
+  // The six statuses of src/lib/status.ts, as a generic label.
+  statusTone: {
+    healthy: 'Healthy',
+    warning: 'Needs attention',
+    failing: 'Failing',
+    stale: 'Overdue',
+    running: 'Running',
+    idle: 'Idle',
+  },
   time: {
     seconds: '{n}s',
     minutesSeconds: '{m}m {s}s',

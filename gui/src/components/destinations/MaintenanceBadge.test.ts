@@ -12,7 +12,7 @@ describe('MaintenanceBadge', () => {
   it('shows an effective maintenance in orange, with since when and by whom', () => {
     const b = badge({ since: '2026-11-21T10:00:00Z', by: 'jane@example.com', repair_job_id: '', effective: true })
     expect(b.text()).toBe('In maintenance')
-    expect(b.classes()).toContain('text-orange-700')
+    expect(b.classes()).toContain('text-status-warning')
     expect(b.attributes('title')).toContain('jane@example.com')
   })
 

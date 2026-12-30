@@ -109,7 +109,7 @@ function discard() {
             <Transition enter-active-class="transition-all duration-200" enter-from-class="-translate-y-1 opacity-0"
                 leave-active-class="transition-all duration-150" leave-to-class="-translate-y-1 opacity-0">
                 <Alert v-if="success"
-                    class="border-emerald-500/30 bg-emerald-500/5 text-emerald-600 dark:text-emerald-400">
+                    variant="success">
                     <AlertDescription>{{ t('settingsJobQueue.saved') }}</AlertDescription>
                 </Alert>
             </Transition>
