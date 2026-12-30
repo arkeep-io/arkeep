@@ -392,6 +392,14 @@ const zhCN: MessageSchema = {
     interrupted: '已中断',
     skipped: '已跳过',
   },
+  statusTone: {
+    healthy: '正常',
+    warning: '需要关注',
+    failing: '失败',
+    stale: '已逾期',
+    running: '运行中',
+    idle: '空闲',
+  },
   time: {
     seconds: '{n}秒',
     minutesSeconds: '{m}分 {s}秒',
@@ -660,6 +668,12 @@ const zhCN: MessageSchema = {
     deleting: '正在删除…',
     checkFailed: '检查此代理的使用情况失败。',
     deleteFailed: '删除代理失败。',
+  },
+  destinationDelete: {
+    checking: '正在检查哪些策略使用此目标存储…',
+    policiesUsing: '以下策略备份到此目标存储',
+    confirmDetach: '仍然删除。这些策略将不再备份到这里，并保留其他目标存储。',
+    checkFailed: '检查哪些策略使用此目标存储失败。',
   },
   policies: {
     title: '策略',

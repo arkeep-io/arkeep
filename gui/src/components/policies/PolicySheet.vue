@@ -1099,10 +1099,10 @@ function onOpenChange(value: boolean) {
             </div>
 
             <!-- Admin-only warning for command sources -->
-            <Alert v-if="!authStore.isAdmin && (field.value as any).type === 'command'" variant="default"
-              class="border-amber-200 bg-amber-50 dark:border-amber-800 dark:bg-amber-950/30">
-              <AlertCircle class="h-4 w-4 text-amber-600 dark:text-amber-400" />
-              <AlertDescription class="text-amber-800 dark:text-amber-300 text-xs">
+            <Alert v-if="!authStore.isAdmin && (field.value as any).type === 'command'"
+              variant="warning">
+              <AlertCircle class="h-4 w-4" />
+              <AlertDescription class="text-xs">
                 {{ t('policySheet.commandSourceWarning') }}
               </AlertDescription>
             </Alert>
@@ -1162,7 +1162,7 @@ function onOpenChange(value: boolean) {
                       <span class="font-mono text-sm truncate max-w-[60%]">{{ vol.name }}</span>
                       <!-- Ghost volume: saved in policy but not found in Docker -->
                       <span v-if="vol.notFound"
-                        class="text-xs text-orange-500 dark:text-orange-400 ml-auto shrink-0 flex items-center gap-1">
+                        class="text-xs text-status-warning ml-auto shrink-0 flex items-center gap-1">
                         <AlertTriangle class="size-3" /> {{ t('policySheet.notFound') }}
                       </span>
                       <span v-else class="text-xs text-muted-foreground ml-auto shrink-0">{{ vol.driver }}</span>
@@ -1296,7 +1296,7 @@ function onOpenChange(value: boolean) {
                     {{ t('policySheet.alreadyUsedBy', dest.policy_count, { named: { n: dest.policy_count } }) }}
                   </p>
                   <p v-if="isLocalElsewhere(dest)" data-testid="local-elsewhere"
-                    class="text-xs text-amber-700 dark:text-amber-400 mt-1">
+                    class="text-xs text-status-warning mt-1">
                     {{ t('policySheet.localElsewhere', { agent: dest.retention_agent_name }) }}
                   </p>
                 </div>
@@ -1387,9 +1387,9 @@ function onOpenChange(value: boolean) {
               <template v-for="destId in orderedDestIds" :key="destId">
                 <p v-if="repoCheckByDest[destId]" class="text-xs flex items-center gap-1.5" :class="{
                   'text-muted-foreground': repoCheckByDest[destId].status === 'checking' || repoCheckByDest[destId].status === 'no_repo',
-                  'text-emerald-600 dark:text-emerald-400': repoCheckByDest[destId].status === 'ok',
+                  'text-status-healthy': repoCheckByDest[destId].status === 'ok',
                   'text-destructive': repoCheckByDest[destId].status === 'wrong_password',
-                  'text-amber-600 dark:text-amber-400': repoCheckByDest[destId].status === 'unknown',
+                  'text-status-warning': repoCheckByDest[destId].status === 'unknown',
                 }">
                   <Loader2 v-if="repoCheckByDest[destId].status === 'checking'" class="size-3 animate-spin shrink-0" />
                   <AlertCircle v-else-if="repoCheckByDest[destId].status === 'wrong_password'" class="size-3 shrink-0" />
@@ -1422,9 +1422,9 @@ function onOpenChange(value: boolean) {
               <div class="flex flex-col gap-4 mt-4">
 
                 <!-- Admin-only warning -->
-                <Alert v-if="!authStore.isAdmin" variant="default" class="border-amber-200 bg-amber-50 dark:border-amber-800 dark:bg-amber-950/30">
-                  <AlertCircle class="h-4 w-4 text-amber-600 dark:text-amber-400" />
-                  <AlertDescription class="text-amber-800 dark:text-amber-300 text-xs">
+                <Alert v-if="!authStore.isAdmin" variant="warning">
+                  <AlertCircle class="h-4 w-4" />
+                  <AlertDescription class="text-xs">
                     {{ t('policySheet.hookWarning') }}
                   </AlertDescription>
                 </Alert>
@@ -1730,7 +1730,7 @@ function onOpenChange(value: boolean) {
               </Button>
             </div>
             <FieldError v-if="healthcheckURLError">{{ healthcheckURLError }}</FieldError>
-            <p v-else-if="hcTestState === 'ok'" class="text-xs text-green-600 dark:text-green-400">
+            <p v-else-if="hcTestState === 'ok'" class="text-xs text-status-healthy">
               {{ t('policySheet.testPingOk') }}
             </p>
             <FieldError v-else-if="hcTestState === 'error'">{{ hcTestError }}</FieldError>

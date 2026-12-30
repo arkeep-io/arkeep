@@ -764,7 +764,7 @@ function onOpenChange(value: boolean) {
             <div v-if="creationDone && importSummary" class="py-8 px-4 flex flex-col gap-6">
                 <div class="space-y-3">
                     <div class="flex items-center gap-3">
-                        <CheckCircle2 class="size-5 text-green-500 shrink-0" />
+                        <CheckCircle2 class="size-5 text-status-healthy shrink-0" />
                         <div>
                             <p class="text-sm font-medium">{{ t('destinationSheet.destinationSaved') }}</p>
                             <p class="text-xs text-muted-foreground">{{ name }}</p>
@@ -775,7 +775,7 @@ function onOpenChange(value: boolean) {
                         <CheckCircle2
                             v-else
                             class="size-5 shrink-0"
-                            :class="importSummary.tone === 'success' ? 'text-green-500' : 'text-muted-foreground'"
+                            :class="importSummary.tone === 'success' ? 'text-status-healthy' : 'text-muted-foreground'"
                         />
                         <div>
                             <p class="text-sm font-medium">{{ importSummary.headline }}</p>
@@ -966,7 +966,7 @@ function onOpenChange(value: boolean) {
                                 </i18n-t>
                             </p>
                             <p v-if="!sftpHostKey.trim()" data-testid="sftp-host-key-warning"
-                                class="text-amber-600 dark:text-amber-400 text-xs">
+                                class="text-status-warning text-xs">
                                 {{ t('destinationSheet.hostKeyWarning') }}
                             </p>
                         </Field>
@@ -1085,10 +1085,9 @@ function onOpenChange(value: boolean) {
                                 @update:model-value="removeMaintenance = $event" />
                         </div>
 
-                        <Alert v-if="backupCanDelete" data-testid="backup-can-delete-warning" variant="default"
-                            class="border-amber-200 bg-amber-50 dark:border-amber-800 dark:bg-amber-950/30">
-                            <AlertTriangle class="h-4 w-4 text-amber-600 dark:text-amber-400" />
-                            <AlertDescription class="text-amber-800 dark:text-amber-300 text-xs">
+                        <Alert v-if="backupCanDelete" data-testid="backup-can-delete-warning" variant="warning">
+                            <AlertTriangle class="h-4 w-4" />
+                            <AlertDescription class="text-xs">
                                 {{ t('destinationSheet.backupCanDeleteWarning') }}
                             </AlertDescription>
                         </Alert>
@@ -1110,9 +1109,9 @@ function onOpenChange(value: boolean) {
                         <Switch :model-value="appendOnly" @update:model-value="(v: boolean) => { appendOnly = v; if (v) retentionEnabled = false }" />
                     </div>
 
-                    <Alert v-if="appendOnly" variant="default" class="border-amber-200 bg-amber-50 dark:border-amber-800 dark:bg-amber-950/30">
-                        <AlertCircle class="h-4 w-4 text-amber-600 dark:text-amber-400" />
-                        <AlertDescription class="text-amber-800 dark:text-amber-300 text-xs">
+                    <Alert v-if="appendOnly" variant="warning">
+                        <AlertCircle class="h-4 w-4" />
+                        <AlertDescription class="text-xs">
                             {{ t('destinationSheet.appendOnlyWarning') }}
                         </AlertDescription>
                     </Alert>

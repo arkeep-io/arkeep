@@ -42,12 +42,15 @@ import RefreshButton from '@/components/shared/RefreshButton.vue'
 import { useLiveRefresh, type FetchOptions } from '@/composables/useLiveRefresh'
 import { api, apiErrorMessage } from '@/services/api'
 import type { Destination, Job, ApiResponse, SyncDestinationResponse } from '@/types'
-import { statusVariant, statusClass, statusLabel, jobTypeLabel, formatDate, formatBytes, formatDuration } from '@/lib/jobUtils'
+import { jobBadge, jobTypeLabel, formatDate, formatBytes, formatDuration } from '@/lib/jobUtils'
 import { checkParamsLabel } from '@/lib/check'
+import StatusBadge from '@/components/shared/StatusBadge.vue'
+import { checkStatus } from '@/lib/status'
 import { summariseSync } from '@/lib/syncSummary'
 import { lockExplanation, lockLabel } from '@/lib/destinationLocks'
 import { scheduleLabel } from '@/lib/cron'
 import DestinationSheet from '@/components/destinations/DestinationSheet.vue'
+import DestinationDeleteDialog from '@/components/destinations/DestinationDeleteDialog.vue'
 import DestinationRepairSection from '@/components/destinations/DestinationRepairSection.vue'
 import EnabledBadge from '@/components/shared/EnabledBadge.vue'
 import MaintenanceBadge from '@/components/destinations/MaintenanceBadge.vue'
@@ -91,7 +94,6 @@ const jobsLoading = ref(true)
 
 const editSheetOpen = ref(false)
 const deleteDialogOpen = ref(false)
-const deleteLoading = ref(false)
 const triggerLoading = ref(false)
 const checkLoading = ref(false)
 const syncLoading = ref(false)
@@ -228,19 +230,6 @@ async function confirmResetRepository() {
     }
 }
 
-async function confirmDelete() {
-    deleteLoading.value = true
-    try {
-        await api(`/api/v1/destinations/${destinationId}`, { method: 'DELETE' })
-        router.push('/destinations')
-    } catch (e: any) {
-        error.value = apiErrorMessage(e, t('destinationDetail.deleteFailed'))
-    } finally {
-        deleteLoading.value = false
-        deleteDialogOpen.value = false
-    }
-}
-
 function onSaved() {
     fetchDestination()
 }
@@ -309,12 +298,11 @@ useLiveRefresh((c) => c.type === 'jobs' || (c.type === 'destinations' && (c.id =
                         <div class="flex items-center gap-2.5 flex-wrap">
                             <h1 class="text-2xl font-semibold tracking-tight">{{ destination.name }}</h1>
                             <EnabledBadge :enabled="destination.enabled" />
-<Badge v-if="destination.append_only" variant="outline">{{ t('destinations.appendOnly') }}</Badge>
+                            <Badge v-if="destination.append_only" variant="outline">{{ t('destinations.appendOnly') }}</Badge>
                             <MaintenanceBadge v-if="destination.maintenance" :maintenance="destination.maintenance" />
                             <Badge v-if="destination.locks.length" variant="outline">{{ lockLabel(destination.locks) }}</Badge>
-                            <Badge v-if="destination.retention_needs_review" variant="destructive">
-                                {{ t('destinations.retentionNeedsReview') }}
-                            </Badge>
+                            <StatusBadge v-if="destination.retention_needs_review" status="warning"
+                                :label="t('destinations.retentionNeedsReview')" />
                         </div>
                         <p class="mt-0.5 text-sm text-muted-foreground">
                             <i18n-t keypath="destinationDetail.type" scope="global">
@@ -382,7 +370,7 @@ useLiveRefresh((c) => c.type === 'jobs' || (c.type === 'destinations' && (c.id =
         <Alert v-if="error" variant="destructive">
             <AlertDescription>{{ error }}</AlertDescription>
         </Alert>
-        <Alert v-if="syncMessage" class="border-emerald-500/30 bg-emerald-500/5 text-emerald-600 dark:text-emerald-400">
+        <Alert v-if="syncMessage" variant="success">
             <AlertDescription>{{ syncMessage }}</AlertDescription>
         </Alert>
 
@@ -495,10 +483,9 @@ useLiveRefresh((c) => c.type === 'jobs' || (c.type === 'destinations' && (c.id =
                 </i18n-t>
                 <template v-else>{{ t('destinationDetail.deleteRightsMaintenanceNoAgent') }}</template>
             </p>
-            <Alert v-else-if="deleteRights(destination) === 'shared'" data-testid="delete-rights-shared"
-                class="border-amber-200 bg-amber-50 dark:border-amber-800 dark:bg-amber-950/30">
-                <AlertTriangle class="h-4 w-4 text-amber-600 dark:text-amber-400" />
-                <AlertDescription class="text-amber-800 dark:text-amber-300 text-xs">
+            <Alert v-else-if="deleteRights(destination) === 'shared'" data-testid="delete-rights-shared" variant="warning">
+                <AlertTriangle class="h-4 w-4" />
+                <AlertDescription class="text-xs">
                     {{ t('destinationDetail.deleteRightsShared') }}
                 </AlertDescription>
             </Alert>
@@ -531,10 +518,8 @@ useLiveRefresh((c) => c.type === 'jobs' || (c.type === 'destinations' && (c.id =
             <div class="flex items-center gap-2 text-sm">
                 <span class="text-xs text-muted-foreground">{{ t('destinationDetail.lastCheck') }}</span>
                 <template v-if="destination.last_check_status">
-                    <Badge :variant="destination.last_check_status === 'succeeded' ? 'outline' : 'destructive'"
-                        :class="destination.last_check_status === 'succeeded' ? 'border-emerald-500/40 text-emerald-600 dark:text-emerald-400' : ''">
-                        {{ destination.last_check_status === 'succeeded' ? t('destinationDetail.passed') : t('destinationDetail.failed') }}
-                    </Badge>
+                    <StatusBadge :status="checkStatus(destination.last_check_status)"
+                        :label="destination.last_check_status === 'succeeded' ? t('destinationDetail.passed') : t('destinationDetail.failed')" />
                     <span class="text-muted-foreground">{{ formatDate(destination.last_check_at) }}</span>
                     <RouterLink v-if="destination.last_check_job_id"
                         :to="{ name: 'job-detail', params: { id: destination.last_check_job_id } }"
@@ -559,9 +544,7 @@ useLiveRefresh((c) => c.type === 'jobs' || (c.type === 'destinations' && (c.id =
                 <span class="text-xs text-muted-foreground">{{ t('destinationDetail.checkHistory') }}</span>
                 <ul class="flex flex-col gap-1.5 text-sm">
                     <li v-for="job in checkJobs" :key="job.id" class="flex flex-wrap items-center gap-x-3 gap-y-1">
-                        <Badge :variant="statusVariant(job.status)" :class="statusClass(job.status)" :title="job.error || undefined">
-                            {{ statusLabel(job.status) }}
-                        </Badge>
+                        <StatusBadge v-bind="jobBadge(job.status)" :title="job.error || undefined" />
                         <span class="text-muted-foreground">{{ formatDate(job.started_at || job.created_at) }}</span>
                         <span class="text-xs text-muted-foreground">{{ formatDuration(job.started_at, job.ended_at) }}</span>
                         <span v-if="checkParamsLabel(job)" class="text-xs text-muted-foreground">{{ checkParamsLabel(job) }}</span>
@@ -636,9 +619,7 @@ useLiveRefresh((c) => c.type === 'jobs' || (c.type === 'destinations' && (c.id =
                                 @click="router.push(`/jobs/${job.id}`)">
                                 <TableCell class="text-sm text-muted-foreground">{{ jobTypeLabel(job.type) }}</TableCell>
                                 <TableCell>
-                                    <Badge :variant="statusVariant(job.status)" :class="statusClass(job.status)">
-                                        {{ statusLabel(job.status) }}
-                                    </Badge>
+                                    <StatusBadge v-bind="jobBadge(job.status)" />
                                 </TableCell>
                                 <TableCell class="text-sm text-muted-foreground">
                                     {{ formatDate(job.started_at) }}
@@ -689,23 +670,6 @@ useLiveRefresh((c) => c.type === 'jobs' || (c.type === 'destinations' && (c.id =
     </AlertDialog>
 
     <!-- Delete dialog -->
-    <AlertDialog :open="deleteDialogOpen" @update:open="deleteDialogOpen = $event">
-        <AlertDialogContent>
-            <AlertDialogHeader>
-                <AlertDialogTitle>{{ t('destinations.deleteTitle') }}</AlertDialogTitle>
-                <AlertDialogDescription>
-                    <span v-if="destination">
-                        {{ t('destinations.deleteBody', { name: destination.name }) }}
-                    </span>
-                </AlertDialogDescription>
-            </AlertDialogHeader>
-            <AlertDialogFooter>
-                <AlertDialogCancel :disabled="deleteLoading">{{ t('common.cancel') }}</AlertDialogCancel>
-                <AlertDialogAction class="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-                    :disabled="deleteLoading" @click="confirmDelete">
-                    {{ deleteLoading ? t('destinations.deleting') : t('common.delete') }}
-                </AlertDialogAction>
-            </AlertDialogFooter>
-        </AlertDialogContent>
-    </AlertDialog>
+    <DestinationDeleteDialog :open="deleteDialogOpen" :destination="destination"
+        @update:open="deleteDialogOpen = $event" @deleted="router.push('/destinations')" />
 </template>

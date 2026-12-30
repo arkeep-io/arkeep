@@ -305,7 +305,7 @@ onMounted(fetchOIDC)
                     <Button variant="outline" size="icon" class="size-8 shrink-0"
                         :aria-label="copiedId === provider.id ? t('settingsOidc.copied') : t('settingsOidc.copyCallback')"
                         @click="copyCallbackURL(provider.callback_url, provider.id)">
-                        <Check v-if="copiedId === provider.id" class="size-3.5 text-emerald-500" />
+                        <Check v-if="copiedId === provider.id" class="size-3.5 text-status-healthy" />
                         <ClipboardCopy v-else class="size-3.5" />
                     </Button>
                 </div>

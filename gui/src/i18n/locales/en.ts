@@ -399,6 +399,15 @@ const en = {
     interrupted: 'Interrupted',
     skipped: 'Skipped',
   },
+  // The six statuses of src/lib/status.ts, as a generic label.
+  statusTone: {
+    healthy: 'Healthy',
+    warning: 'Needs attention',
+    failing: 'Failing',
+    stale: 'Overdue',
+    running: 'Running',
+    idle: 'Idle',
+  },
   time: {
     seconds: '{n}s',
     minutesSeconds: '{m}m {s}s',
@@ -675,6 +684,13 @@ const en = {
     deleting: 'Deleting…',
     checkFailed: 'Failed to check what uses this agent.',
     deleteFailed: 'Failed to delete agent.',
+  },
+  destinationDelete: {
+    checking: 'Checking which policies use this destination…',
+    policiesUsing: 'This policy backs up to it | These policies back up to it',
+    confirmDetach:
+      'Delete it anyway. The policy stops backing up here and keeps its other destinations. | Delete it anyway. These policies stop backing up here and keep their other destinations.',
+    checkFailed: 'Failed to check which policies use this destination.',
   },
   policies: {
     title: 'Policies',

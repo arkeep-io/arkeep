@@ -43,7 +43,8 @@ import { useLiveRefresh, type FetchOptions } from '@/composables/useLiveRefresh'
 import { requestOrder } from '@/lib/requestOrder'
 import { api, apiErrorMessage } from '@/services/api'
 import type { ApiResponse, Job, JobStatus, JobType } from '@/types'
-import { statusVariant, statusClass, statusLabel, statusIcon, jobTypeLabel, formatDate } from '@/lib/jobUtils'
+import { jobBadge, jobTypeLabel, formatDate } from '@/lib/jobUtils'
+import StatusBadge from '@/components/shared/StatusBadge.vue'
 import LiveDuration from '@/components/shared/LiveDuration.vue'
 
 // ---------------------------------------------------------------------------
@@ -324,11 +325,7 @@ useLiveRefresh('jobs', fetchJobs)
                             </TableCell>
                             <TableCell class="text-muted-foreground">{{ job.agent_name }}</TableCell>
                             <TableCell>
-                                <Badge :variant="statusVariant(job.status)" class="gap-1" :class="statusClass(job.status)">
-                                    <component :is="statusIcon(job.status)" class="w-3 h-3"
-                                        :class="{ 'animate-spin': job.status === 'running' }" />
-                                    {{ statusLabel(job.status) }}
-                                </Badge>
+                                <StatusBadge v-bind="jobBadge(job.status)" />
                             </TableCell>
                             <TableCell class="text-sm text-muted-foreground">
                                 {{ formatDate(job.started_at) }}

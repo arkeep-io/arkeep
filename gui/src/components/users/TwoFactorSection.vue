@@ -251,8 +251,8 @@ const confirmRegenerate = regenerateForm.handleSubmit(async (values) => {
         <!-- Enabled -->
         <div v-else-if="status.enabled" class="flex flex-col gap-4">
             <div class="flex items-center gap-2">
-                <Badge variant="outline" class="gap-1">
-                    <ShieldCheck class="size-3" />
+                <Badge variant="healthy" class="gap-1">
+                    <ShieldCheck class="size-3" aria-hidden="true" />
                     {{ t('twoFactor.enabled') }}
                 </Badge>
                 <span class="text-sm text-muted-foreground">

@@ -1487,10 +1487,35 @@ func classifyRepoCheckError(raw string) (status string, message string) {
 	}
 }
 
-// Delete handles DELETE /api/v1/destinations/{id}.
+// Delete handles DELETE /api/v1/destinations/{id}. A destination that live
+// policies back up to is refused with 409 and those policies, unless the
+// request has ?force=true: it is then deleted and detached from them.
 func (h *DestinationHandler) Delete(w http.ResponseWriter, r *http.Request) {
 	id, ok := parseUUID(w, r, "id")
 	if !ok {
+		return
+	}
+
+	// A destination that policies back up to is only deleted when the caller
+	// says so (?force=true): those policies would otherwise lose it without
+	// a word and keep running with fewer copies, or none.
+	usage, err := h.usage(r.Context(), id)
+	if err != nil {
+		h.logger.Error("failed to load destination usage", zap.String("id", id.String()), zap.Error(err))
+		ErrInternal(w)
+		return
+	}
+	if len(usage.Policies) > 0 && r.URL.Query().Get("force") != "true" {
+		names := make([]string, len(usage.Policies))
+		for i, p := range usage.Policies {
+			names[i] = p.Name
+		}
+		JSON(w, http.StatusConflict, envelope{"error": destinationInUseError{
+			Message: fmt.Sprintf("the destination is used by %d %s (%s): remove it from them first, or delete it with force=true to detach it from them",
+				len(names), pluralPolicies(len(names)), strings.Join(names, ", ")),
+			Code:     "destination_in_use",
+			Policies: usage.Policies,
+		}})
 		return
 	}
 
@@ -1519,8 +1544,77 @@ func (h *DestinationHandler) Delete(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	logAudit(r, h.auditRepo, h.logger, "destination.delete", "destination", id.String(), map[string]any{})
+	details := map[string]any{}
+	if len(usage.Policies) > 0 {
+		details["detached_policies"] = usage.Policies
+	}
+	logAudit(r, h.auditRepo, h.logger, "destination.delete", "destination", id.String(), details)
 	NoContent(w)
+}
+
+// destinationUsageRef names a policy that backs up to a destination.
+type destinationUsageRef struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+// destinationUsageResponse lists the policies that back up to a destination.
+type destinationUsageResponse struct {
+	Policies []destinationUsageRef `json:"policies"`
+}
+
+// destinationInUseError is the error of a delete refused because policies
+// still back up to the destination: errorResponse plus those policies.
+type destinationInUseError struct {
+	Message  string                `json:"message"`
+	Code     string                `json:"code"`
+	Policies []destinationUsageRef `json:"policies"`
+}
+
+func pluralPolicies(n int) string {
+	if n == 1 {
+		return "policy"
+	}
+	return "policies"
+}
+
+// usage loads the live policies that back up to destination id.
+func (h *DestinationHandler) usage(ctx context.Context, id uuid.UUID) (destinationUsageResponse, error) {
+	out := destinationUsageResponse{Policies: []destinationUsageRef{}}
+	policies, err := h.repo.ListPoliciesByDestination(ctx, id)
+	if err != nil {
+		return out, err
+	}
+	for _, p := range policies {
+		out.Policies = append(out.Policies, destinationUsageRef{ID: p.ID.String(), Name: p.Name})
+	}
+	return out, nil
+}
+
+// Usage handles GET /api/v1/destinations/{id}/usage (admin only). The delete
+// dialog shows it: deleting a destination in use detaches it from these
+// policies, so the dialog asks for an explicit confirmation first.
+func (h *DestinationHandler) Usage(w http.ResponseWriter, r *http.Request) {
+	id, ok := parseUUID(w, r, "id")
+	if !ok {
+		return
+	}
+	if _, err := h.repo.GetByID(r.Context(), id); err != nil {
+		if errors.Is(err, repositories.ErrNotFound) {
+			ErrNotFound(w)
+			return
+		}
+		h.logger.Error("failed to get destination for usage", zap.String("id", id.String()), zap.Error(err))
+		ErrInternal(w)
+		return
+	}
+	usage, err := h.usage(r.Context(), id)
+	if err != nil {
+		h.logger.Error("failed to load destination usage", zap.String("id", id.String()), zap.Error(err))
+		ErrInternal(w)
+		return
+	}
+	Ok(w, usage)
 }
 
 // TriggerRetention handles POST /api/v1/destinations/{id}/trigger-retention

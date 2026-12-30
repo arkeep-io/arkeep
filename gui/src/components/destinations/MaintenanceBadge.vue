@@ -21,8 +21,7 @@ const title = computed(() => {
 </script>
 
 <template>
-    <Badge variant="outline" data-testid="maintenance-badge" :title="title"
-        class="bg-orange-500/10 text-orange-700 dark:text-orange-400 border-orange-500/20">
+    <Badge variant="warning" data-testid="maintenance-badge" :title="title">
         {{ maintenance.effective ? t('repair.badge.inMaintenance') : t('repair.badge.entering') }}
     </Badge>
 </template>

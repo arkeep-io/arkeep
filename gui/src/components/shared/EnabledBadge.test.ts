@@ -7,7 +7,7 @@ describe('EnabledBadge', () => {
   it('shows an enabled item in green, like the other healthy states', () => {
     const badge = mount(EnabledBadge, { props: { enabled: true }, global: { plugins: [i18n] } })
     expect(badge.text()).toBe('Enabled')
-    expect(badge.classes()).toContain('text-green-700')
+    expect(badge.classes()).toContain('text-status-healthy')
   })
 
   it('shows a disabled item muted', () => {
