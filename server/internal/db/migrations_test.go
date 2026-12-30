@@ -1254,7 +1254,7 @@ func TestSQLiteMigration_RollingCheck(t *testing.T) {
 	if err := m.Migrate(54); err != nil {
 		t.Fatalf("down 000055: %v", err)
 	}
-	for _, c := range []string{"check_rolling_parts", "check_rolling_next", "last_full_coverage_at"} {
+	for _, c := range []string{"check_rolling_parts", "check_rolling_next", "last_full_coverage_at", "repo_epoch"} {
 		if gdb.Migrator().HasColumn(&Destination{}, c) {
 			t.Errorf("down migration kept destinations.%s", c)
 		}
@@ -1271,9 +1271,9 @@ func TestSQLiteMigration_RollingCheck(t *testing.T) {
 	if err := gdb.First(&got, "id = ?", dest.ID).Error; err != nil {
 		t.Fatalf("load destination: %v", err)
 	}
-	if got.CheckMode != "full" || got.CheckRollingParts != 30 || got.CheckRollingNext != 1 || got.LastFullCoverageAt != nil {
-		t.Errorf("existing destination after Up: mode %q, parts %d, next %d, coverage %v; want full, 30, 1, nil",
-			got.CheckMode, got.CheckRollingParts, got.CheckRollingNext, got.LastFullCoverageAt)
+	if got.CheckMode != "full" || got.CheckRollingParts != 30 || got.CheckRollingNext != 1 || got.LastFullCoverageAt != nil || got.RepoEpoch != 0 {
+		t.Errorf("existing destination after Up: mode %q, parts %d, next %d, coverage %v, epoch %d; want full, 30, 1, nil, 0",
+			got.CheckMode, got.CheckRollingParts, got.CheckRollingNext, got.LastFullCoverageAt, got.RepoEpoch)
 	}
 
 	if err := gdb.Model(&Destination{}).Where("id = ?", dest.ID).Update("check_mode", "rolling").Error; err != nil {

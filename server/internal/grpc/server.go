@@ -853,7 +853,7 @@ func (s *Server) recordCheckCoverage(ctx context.Context, destinationID uuid.UUI
 	default:
 		return
 	}
-	if err := s.destRepo.RecordCheckCoverage(ctx, destinationID, part, parts, at); err != nil {
+	if err := s.destRepo.RecordCheckCoverage(ctx, destinationID, params.RepoEpoch, part, parts, at); err != nil {
 		s.logger.Warn("recordCheckOutcome: failed to record data coverage",
 			zap.String("destination_id", destinationID.String()),
 			zap.Error(err),

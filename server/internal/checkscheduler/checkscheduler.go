@@ -74,17 +74,18 @@ const (
 
 // Params are the check settings a check Job runs with, stored as JSON in
 // db.Job.Params when the Job is created. Part and Parts are set for mode
-// "rolling" only.
+// "rolling" only. RepoEpoch is the destination's when the Job was created.
 type Params struct {
 	Mode          string `json:"mode"`
 	SubsetPercent int    `json:"subset_percent,omitempty"`
 	Part          int    `json:"part,omitempty"`
 	Parts         int    `json:"parts,omitempty"`
+	RepoEpoch     int    `json:"repo_epoch,omitempty"`
 }
 
 // ParamsFor returns the settings a check of dest started now runs with.
 func ParamsFor(dest *db.Destination) Params {
-	p := Params{Mode: dest.CheckMode}
+	p := Params{Mode: dest.CheckMode, RepoEpoch: dest.RepoEpoch}
 	switch dest.CheckMode {
 	case ModeSubset:
 		p.SubsetPercent = dest.CheckSubsetPercent

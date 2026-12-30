@@ -110,7 +110,7 @@ func TestRecordCheckCoverage(t *testing.T) {
 	}
 	record := func(part, parts int, at time.Time) {
 		t.Helper()
-		if err := destRepo.RecordCheckCoverage(ctx, dest.ID, part, parts, at); err != nil {
+		if err := destRepo.RecordCheckCoverage(ctx, dest.ID, 0, part, parts, at); err != nil {
 			t.Fatalf("RecordCheckCoverage(%d, %d): %v", part, parts, err)
 		}
 	}
@@ -154,7 +154,7 @@ func TestRecordCheckCoverage(t *testing.T) {
 		t.Error("Update cleared LastFullCoverageAt")
 	}
 
-	if err := destRepo.RecordCheckCoverage(ctx, dest.ID, 4, 3, at); err == nil {
+	if err := destRepo.RecordCheckCoverage(ctx, dest.ID, 0, 4, 3, at); err == nil {
 		t.Error("RecordCheckCoverage accepted part 4 of 3")
 	}
 }

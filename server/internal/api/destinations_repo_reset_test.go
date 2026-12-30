@@ -149,7 +149,7 @@ func TestDestinationHandler_NewRepositoryStartsCheckCoverageOver(t *testing.T) {
 			}
 			// One full read, then the first part of a rolling cycle.
 			for _, c := range []struct{ part, parts int }{{0, 0}, {1, 3}} {
-				if err := e.deps.dests.RecordCheckCoverage(ctx, d.ID, c.part, c.parts, now); err != nil {
+				if err := e.deps.dests.RecordCheckCoverage(ctx, d.ID, 0, c.part, c.parts, now); err != nil {
 					t.Fatalf("RecordCheckCoverage: %v", err)
 				}
 			}

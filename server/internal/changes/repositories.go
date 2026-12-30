@@ -210,8 +210,8 @@ func (r *destinationRepository) UpdateLastCheck(ctx context.Context, destination
 	return r.after(destinationID, r.DestinationRepository.UpdateLastCheck(ctx, destinationID, jobID, status, at))
 }
 
-func (r *destinationRepository) RecordCheckCoverage(ctx context.Context, destinationID uuid.UUID, part, parts int, at time.Time) error {
-	return r.after(destinationID, r.DestinationRepository.RecordCheckCoverage(ctx, destinationID, part, parts, at))
+func (r *destinationRepository) RecordCheckCoverage(ctx context.Context, destinationID uuid.UUID, repoEpoch, part, parts int, at time.Time) error {
+	return r.after(destinationID, r.DestinationRepository.RecordCheckCoverage(ctx, destinationID, repoEpoch, part, parts, at))
 }
 
 func (r *destinationRepository) TryAcquireBusyAll(ctx context.Context, destinationIDs []uuid.UUID, jobID uuid.UUID, mode string) (bool, error) {
