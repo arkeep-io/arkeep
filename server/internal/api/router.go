@@ -138,6 +138,7 @@ type RouterConfig struct {
 
 // NewRouter builds and returns the fully configured Chi router.
 func NewRouter(cfg RouterConfig) *chi.Mux {
+	cfg.Logger = quietCanceled(cfg.Logger)
 	r := chi.NewRouter()
 
 	// First, so the request log, rate limits and audit see the client address.
