@@ -366,6 +366,7 @@ var staleAlertDestinationColumns = []string{
 	"retention_stale_watched_from", "check_stale_watched_from",
 	"maintenance_credentials",
 	"retention_scope", "retention_group_by", "retention_hosts", "retention_tags",
+	"check_rolling_parts", "check_rolling_next",
 }
 
 // staleAlertPolicyColumns are the writable policy columns added by 000051.
@@ -1133,7 +1134,7 @@ func TestSQLiteMigration_DestinationMaintenanceCredentials(t *testing.T) {
 
 	dest := &Destination{Name: "s3", Type: "s3", Config: `{"bucket":"b","endpoint":"e"}`, Enabled: true,
 		Credentials: EncryptedString(`{"access_key":"k","secret_key":"s"}`)}
-	if err := gdb.Omit(append([]string{"maintenance_credentials"}, retentionScopeColumns...)...).Create(dest).Error; err != nil {
+	if err := gdb.Omit(slices.Concat([]string{"maintenance_credentials"}, retentionScopeColumns, rollingCheckColumns)...).Create(dest).Error; err != nil {
 		t.Fatalf("create destination: %v", err)
 	}
 
@@ -1197,7 +1198,7 @@ func TestSQLiteMigration_DestinationRetentionScope(t *testing.T) {
 	}
 	dest := &Destination{Name: "dest", Type: "local", Config: `{"path":"/r"}`, Enabled: true,
 		RetentionEnabled: true, RetentionDaily: 7, RetentionSchedule: "0 2 * * *", RetentionAgentID: &agent.ID}
-	if err := gdb.Omit(retentionScopeColumns...).Create(dest).Error; err != nil {
+	if err := gdb.Omit(slices.Concat(retentionScopeColumns, rollingCheckColumns)...).Create(dest).Error; err != nil {
 		t.Fatalf("create destination: %v", err)
 	}
 
@@ -1222,6 +1223,71 @@ func TestSQLiteMigration_DestinationRetentionScope(t *testing.T) {
 	}
 	if gotAgent.RepositoryRetentionAvailable {
 		t.Error("existing agent reports repository retention before registering again")
+	}
+}
+
+// rollingCheckColumns are the writable destination columns added by 000055.
+var rollingCheckColumns = []string{"check_rolling_parts", "check_rolling_next"}
+
+// TestSQLiteMigration_RollingCheck checks that 000055 leaves existing
+// destinations in their check mode with an unstarted 30-part cycle, and that
+// its down migration moves a rolling destination back to a mode older
+// versions know before removing the columns.
+func TestSQLiteMigration_RollingCheck(t *testing.T) {
+	if err := InitEncryption(bytes.Repeat([]byte("k"), 32)); err != nil {
+		t.Fatalf("InitEncryption: %v", err)
+	}
+	gdb, err := New(Config{
+		Driver:   "sqlite",
+		DSN:      "file:" + t.TempDir() + "/rolling.db",
+		Logger:   zap.NewNop(),
+		LogLevel: gormlogger.Silent,
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	sqlDB, err := gdb.DB()
+	if err != nil {
+		t.Fatalf("sql.DB: %v", err)
+	}
+	m := newSQLiteMigrator(t, sqlDB)
+	if err := m.Migrate(54); err != nil {
+		t.Fatalf("down 000055: %v", err)
+	}
+	for _, c := range []string{"check_rolling_parts", "check_rolling_next", "last_full_coverage_at", "repo_epoch"} {
+		if gdb.Migrator().HasColumn(&Destination{}, c) {
+			t.Errorf("down migration kept destinations.%s", c)
+		}
+	}
+
+	dest := &Destination{Name: "d", Type: "local", Config: `{"path":"/tmp/r"}`, Enabled: true, CheckMode: "full"}
+	if err := gdb.Omit(rollingCheckColumns...).Create(dest).Error; err != nil {
+		t.Fatalf("create destination: %v", err)
+	}
+	if err := m.Up(); err != nil {
+		t.Fatalf("Up: %v", err)
+	}
+	var got Destination
+	if err := gdb.First(&got, "id = ?", dest.ID).Error; err != nil {
+		t.Fatalf("load destination: %v", err)
+	}
+	if got.CheckMode != "full" || got.CheckRollingParts != 30 || got.CheckRollingNext != 1 || got.LastFullCoverageAt != nil || got.RepoEpoch != 0 {
+		t.Errorf("existing destination after Up: mode %q, parts %d, next %d, coverage %v, epoch %d; want full, 30, 1, nil, 0",
+			got.CheckMode, got.CheckRollingParts, got.CheckRollingNext, got.LastFullCoverageAt, got.RepoEpoch)
+	}
+
+	if err := gdb.Model(&Destination{}).Where("id = ?", dest.ID).Update("check_mode", "rolling").Error; err != nil {
+		t.Fatalf("switch to rolling: %v", err)
+	}
+	if err := m.Migrate(54); err != nil {
+		t.Fatalf("down 000055 again: %v", err)
+	}
+	var mode string
+	if err := sqlDB.QueryRow("SELECT check_mode FROM destinations WHERE id = ?", dest.ID.String()).Scan(&mode); err != nil {
+		t.Fatalf("read check_mode: %v", err)
+	}
+	if mode != "subset" {
+		t.Errorf("check_mode after down = %q, want subset", mode)
 	}
 }
 

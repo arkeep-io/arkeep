@@ -108,11 +108,14 @@ func (r *gormDestinationRepository) MarkRepoInitialized(ctx context.Context, id 
 	return nil
 }
 
-// ResetRepoInitialized clears repo_initialized_at. Returns ErrNotFound if the
-// destination does not exist.
+// ResetRepoInitialized clears repo_initialized_at and what the integrity
+// checks read of the old repository, which says nothing about a new one.
+// Returns ErrNotFound if the destination does not exist.
 func (r *gormDestinationRepository) ResetRepoInitialized(ctx context.Context, id uuid.UUID) error {
 	result := r.db.WithContext(ctx).Exec(
-		`UPDATE destinations SET repo_initialized_at = NULL WHERE id = ? AND deleted_at IS NULL`, id,
+		`UPDATE destinations SET repo_initialized_at = NULL, check_rolling_next = 1, last_full_coverage_at = NULL,
+		        repo_epoch = repo_epoch + 1
+		 WHERE id = ? AND deleted_at IS NULL`, id,
 	)
 	if result.Error != nil {
 		return fmt.Errorf("destinations: reset repo initialized: %w", result.Error)
@@ -299,6 +302,39 @@ func (r *gormDestinationRepository) UpdateLastCheck(ctx context.Context, destina
 		}).Error
 	if err != nil {
 		return fmt.Errorf("destinations: update last check: %w", err)
+	}
+	return nil
+}
+
+// RecordCheckCoverage records the pack data a successful integrity check
+// read (see the interface). The rolling advance is a single conditional
+// UPDATE, so it never races a settings change or a second outcome report.
+// Raw SQL, since last_full_coverage_at is read-only for GORM.
+func (r *gormDestinationRepository) RecordCheckCoverage(ctx context.Context, destinationID uuid.UUID, repoEpoch, part, parts int, at time.Time) error {
+	var err error
+	switch {
+	case parts == 0:
+		err = r.db.WithContext(ctx).Exec(
+			`UPDATE destinations SET last_full_coverage_at = ? WHERE id = ? AND repo_epoch = ?`, at, destinationID, repoEpoch,
+		).Error
+	case part < 1 || part > parts:
+		return fmt.Errorf("destinations: record check coverage: part %d of %d out of range", part, parts)
+	case part == parts:
+		// The last part completes the cycle.
+		err = r.db.WithContext(ctx).Exec(
+			`UPDATE destinations SET check_rolling_next = 1, last_full_coverage_at = ?
+			 WHERE id = ? AND repo_epoch = ? AND check_mode = 'rolling' AND check_rolling_parts = ? AND check_rolling_next = ?`,
+			at, destinationID, repoEpoch, parts, part,
+		).Error
+	default:
+		err = r.db.WithContext(ctx).Exec(
+			`UPDATE destinations SET check_rolling_next = ?
+			 WHERE id = ? AND repo_epoch = ? AND check_mode = 'rolling' AND check_rolling_parts = ? AND check_rolling_next = ?`,
+			part+1, destinationID, repoEpoch, parts, part,
+		).Error
+	}
+	if err != nil {
+		return fmt.Errorf("destinations: record check coverage: %w", err)
 	}
 	return nil
 }

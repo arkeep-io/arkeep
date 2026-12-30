@@ -322,8 +322,25 @@ type Destination struct {
 	// both retention and check. See server/internal/checkscheduler.
 	CheckEnabled       bool   `gorm:"not null;default:false"`
 	CheckSchedule      string `gorm:"not null;default:''"`       // cron expression; "" = unconfigured
-	CheckMode          string `gorm:"not null;default:'subset'"` // structure | subset | full
+	CheckMode          string `gorm:"not null;default:'subset'"` // structure | subset | full | rolling
 	CheckSubsetPercent int    `gorm:"not null;default:5"`        // used by mode "subset" only
+	// Mode "rolling" reads part CheckRollingNext of CheckRollingParts parts
+	// of the pack data per run (restic check --read-data-subset=n/m). The
+	// part advances after each successful run, so every pack is read once
+	// every CheckRollingParts runs. See checkscheduler.Params.
+	CheckRollingParts int `gorm:"not null;default:30"`
+	CheckRollingNext  int `gorm:"not null;default:1"`
+	// LastFullCoverageAt is when the pack data was last read in full without
+	// error: by a successful "full" check, or by the successful last part of
+	// a rolling cycle. nil until then. Read-only for GORM, so that Save on a
+	// stale copy never moves it back: written only by
+	// DestinationRepository.RecordCheckCoverage and ResetRepoInitialized.
+	LastFullCoverageAt *time.Time `gorm:"->"`
+	// RepoEpoch counts the repositories this destination has had. A check
+	// keeps the value it started with, so its outcome is not applied to a
+	// repository that replaced the one it read. Read-only for GORM: written
+	// only by DestinationRepository.ResetRepoInitialized.
+	RepoEpoch int `gorm:"->"`
 	// Outcome of the most recent check job. LastCheckStatus is "" when no
 	// check has completed yet, otherwise the job's terminal status.
 	LastCheckAt     *time.Time

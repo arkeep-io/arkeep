@@ -1,0 +1,17 @@
+{
+  "destination": {
+    "destination_id": "dest-1",
+    "type": "s3",
+    "repo_url": "s3:https://s3.example.com/bucket/repo",
+    "credentials": "{\"access_key_id\":\"key\"}",
+    "config": "{\"endpoint\":\"s3.example.com\"}",
+    "env": {
+      "AWS_ACCESS_KEY_ID": "key"
+    }
+  },
+  "repo_password": "repo-secret",
+  "mode": "rolling",
+  "subset_percent": 5,
+  "rolling_part": 3,
+  "rolling_parts": 30
+}

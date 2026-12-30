@@ -387,4 +387,31 @@ describe('DestinationSheet', () => {
     expect(body).toMatchObject({ name: 'Offsite 2', retention_agent_id: 'a1' })
     expect(body).not.toHaveProperty('credentials')
   })
+
+  describe('rolling integrity check', () => {
+    const rolling = { ...s3Destination, check_mode: 'rolling', check_rolling_parts: 30, check_rolling_next: 4 } as unknown as Destination
+
+    it('checks the number of parts', async () => {
+      const wrapper = await openSheet(rolling)
+      await wrapper.find('#check-rolling-parts').setValue('300')
+      await submitForm(wrapper)
+
+      expect(wrapper.text()).toContain('Must be a whole number between 2 and 256')
+      expect(savedBody()).toBeUndefined()
+    })
+
+    it('sends the mode and the number of parts', async () => {
+      const wrapper = await openSheet(rolling)
+      expect((wrapper.find('#check-rolling-parts').element as HTMLInputElement).value).toBe('30')
+      await wrapper.find('#check-rolling-parts').setValue('60')
+      await submitForm(wrapper)
+
+      expect(savedBody()).toMatchObject({ check_mode: 'rolling', check_rolling_parts: 60 })
+    })
+
+    it('asks for the parts only in rolling mode', async () => {
+      const wrapper = await openSheet()
+      expect(wrapper.find('#check-rolling-parts').exists()).toBe(false)
+    })
+  })
 })

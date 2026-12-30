@@ -363,3 +363,125 @@ func TestEligible(t *testing.T) {
 		})
 	}
 }
+
+// TestTriggerNow_Rolling checks that a rolling check reads the destination's
+// next part, and that the part is recorded on the Job, where the outcome is
+// applied from.
+func TestTriggerNow_Rolling(t *testing.T) {
+	ctx := context.Background()
+	e := newTestEnv(t)
+	agent := e.createAgent(t, "maintenance-agent")
+	stream := &recordingStream{}
+	e.agentMgr.Register(agent.ID.String(), "host", false, stream)
+
+	dest := e.createDestination(t, "d", func(d *db.Destination) {
+		d.CheckEnabled = true
+		d.CheckMode = ModeRolling
+		d.CheckRollingParts = 30
+		d.CheckRollingNext = 7
+		d.RetentionAgentID = &agent.ID
+		d.RepoPassword = "imported-pass"
+	})
+
+	s := e.newScheduler(t)
+	job, err := s.TriggerNow(ctx, dest.ID)
+	if err != nil {
+		t.Fatalf("TriggerNow: %v", err)
+	}
+	if len(stream.sent) != 1 {
+		t.Fatalf("assignments sent = %d, want 1", len(stream.sent))
+	}
+	var p checkPayload
+	if err := json.Unmarshal(stream.sent[0].Payload, &p); err != nil {
+		t.Fatalf("unmarshal payload: %v", err)
+	}
+	if p.Mode != ModeRolling || p.RollingPart != 7 || p.RollingParts != 30 {
+		t.Errorf("payload = %+v, want rolling part 7 of 30", p)
+	}
+	stored, err := e.jobs.GetByID(ctx, job.ID)
+	if err != nil {
+		t.Fatalf("GetByID: %v", err)
+	}
+	params, ok := ParseParams(stored.Params)
+	if !ok || params != (Params{Mode: ModeRolling, Part: 7, Parts: 30}) {
+		t.Errorf("job params = %q (%+v, %v), want rolling part 7 of 30", stored.Params, params, ok)
+	}
+}
+
+// TestStartQueued_RunsRecordedSettings checks that a check which waited in
+// the queue runs the settings it was created with, not ones saved meanwhile,
+// so its outcome matches what it read.
+func TestStartQueued_RunsRecordedSettings(t *testing.T) {
+	ctx := context.Background()
+	e := newTestEnv(t)
+	agent := e.createAgent(t, "maintenance-agent")
+	stream := &recordingStream{}
+	e.agentMgr.Register(agent.ID.String(), "host", false, stream)
+
+	dest := e.createDestination(t, "d", func(d *db.Destination) {
+		d.CheckEnabled = true
+		d.CheckMode = ModeRolling
+		d.CheckRollingParts = 10
+		d.CheckRollingNext = 4
+		d.RetentionAgentID = &agent.ID
+		d.RepoPassword = "imported-pass"
+	})
+	holder := &db.Job{AgentID: agent.ID, Type: "backup", Status: "running"}
+	if err := e.jobs.Create(ctx, holder); err != nil {
+		t.Fatalf("create holder job: %v", err)
+	}
+	if acquired, err := e.dests.TryAcquireBusyAll(ctx, []uuid.UUID{dest.ID}, holder.ID, db.LockShared); err != nil || !acquired {
+		t.Fatalf("TryAcquireBusy (holder): acquired=%v err=%v", acquired, err)
+	}
+
+	s := e.newScheduler(t)
+	if _, err := s.TriggerNow(ctx, dest.ID); err != nil {
+		t.Fatalf("TriggerNow: %v", err)
+	}
+	dest.CheckMode = ModeFull
+	if err := e.dests.Update(ctx, dest); err != nil {
+		t.Fatalf("update destination: %v", err)
+	}
+	if err := e.jobs.UpdateStatus(ctx, holder.ID, "succeeded", nil, nil, ""); err != nil {
+		t.Fatalf("finish holder: %v", err)
+	}
+	e.queue.Drain(ctx)
+
+	if len(stream.sent) != 1 {
+		t.Fatalf("assignments sent after drain = %d, want 1", len(stream.sent))
+	}
+	var p checkPayload
+	if err := json.Unmarshal(stream.sent[0].Payload, &p); err != nil {
+		t.Fatalf("unmarshal payload: %v", err)
+	}
+	if p.Mode != ModeRolling || p.RollingPart != 4 || p.RollingParts != 10 {
+		t.Errorf("payload = %+v, want the recorded rolling part 4 of 10", p)
+	}
+}
+
+func TestParamsFor(t *testing.T) {
+	tests := []struct {
+		name string
+		dest db.Destination
+		want Params
+	}{
+		{"structure", db.Destination{CheckMode: ModeStructure, CheckSubsetPercent: 5}, Params{Mode: ModeStructure}},
+		{"subset", db.Destination{CheckMode: ModeSubset, CheckSubsetPercent: 5}, Params{Mode: ModeSubset, SubsetPercent: 5}},
+		{"full", db.Destination{CheckMode: ModeFull}, Params{Mode: ModeFull}},
+		{"rolling", db.Destination{CheckMode: ModeRolling, CheckRollingParts: 30, CheckRollingNext: 30}, Params{Mode: ModeRolling, Part: 30, Parts: 30}},
+		{"rolling part out of range restarts", db.Destination{CheckMode: ModeRolling, CheckRollingParts: 10, CheckRollingNext: 11}, Params{Mode: ModeRolling, Part: 1, Parts: 10}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := ParamsFor(&tt.dest); got != tt.want {
+				t.Errorf("ParamsFor = %+v, want %+v", got, tt.want)
+			}
+		})
+	}
+	if _, ok := ParseParams(""); ok {
+		t.Error("ParseParams(\"\") ok, want not ok")
+	}
+	if _, ok := ParseParams("{}"); ok {
+		t.Error("ParseParams(\"{}\") ok, want not ok")
+	}
+}
