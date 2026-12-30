@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"strings"
 	"testing"
@@ -688,6 +689,128 @@ func TestDestinationHandler_Delete(t *testing.T) {
 		e := newTestEnv(t)
 		resp := e.del(t, "/api/v1/destinations/00000000-0000-0000-0000-000000000001", "")
 		assertStatus(t, resp, http.StatusUnauthorized)
+	})
+
+	t.Run("refuses a destination policies use and names them", func(t *testing.T) {
+		e := newTestEnv(t)
+		ctx := context.Background()
+		dest := createDBDestination(t, e.deps, "offsite", "local")
+		policy := createDBPolicy(t, e.deps, "laptop", createDBAgent(t, e.deps, "agent").ID)
+		if err := e.deps.policies.AddDestination(ctx, &db.PolicyDestination{PolicyID: policy.ID, DestinationID: dest.ID}); err != nil {
+			t.Fatalf("AddDestination: %v", err)
+		}
+
+		resp := e.del(t, "/api/v1/destinations/"+dest.ID.String(), e.adminToken(t))
+		assertStatus(t, resp, http.StatusConflict)
+		var body struct {
+			Error struct {
+				Message  string `json:"message"`
+				Code     string `json:"code"`
+				Policies []struct {
+					ID   string `json:"id"`
+					Name string `json:"name"`
+				} `json:"policies"`
+			} `json:"error"`
+		}
+		if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+			t.Fatalf("decode: %v", err)
+		}
+		_ = resp.Body.Close()
+		if body.Error.Code != "destination_in_use" {
+			t.Errorf("code = %q, want destination_in_use", body.Error.Code)
+		}
+		if !strings.Contains(body.Error.Message, "laptop") {
+			t.Errorf("message %q does not name the policy", body.Error.Message)
+		}
+		if len(body.Error.Policies) != 1 || body.Error.Policies[0].ID != policy.ID.String() || body.Error.Policies[0].Name != "laptop" {
+			t.Errorf("policies = %+v, want only laptop", body.Error.Policies)
+		}
+		if _, err := e.deps.dests.GetByID(ctx, dest.ID); err != nil {
+			t.Errorf("destination no longer live after a refused delete: %v", err)
+		}
+		if got, err := e.deps.dests.ListPoliciesByDestination(ctx, dest.ID); err != nil || len(got) != 1 {
+			t.Errorf("policies of the destination = %d (%v), want 1", len(got), err)
+		}
+	})
+
+	t.Run("force deletes a destination in use and detaches it", func(t *testing.T) {
+		e := newTestEnv(t)
+		ctx := context.Background()
+		dest := createDBDestination(t, e.deps, "offsite", "local")
+		policy := createDBPolicy(t, e.deps, "laptop", createDBAgent(t, e.deps, "agent").ID)
+		if err := e.deps.policies.AddDestination(ctx, &db.PolicyDestination{PolicyID: policy.ID, DestinationID: dest.ID}); err != nil {
+			t.Fatalf("AddDestination: %v", err)
+		}
+
+		resp := e.del(t, "/api/v1/destinations/"+dest.ID.String()+"?force=true", e.adminToken(t))
+		assertStatus(t, resp, http.StatusNoContent)
+		if _, err := e.deps.dests.GetByID(ctx, dest.ID); err == nil {
+			t.Error("destination still live after a forced delete")
+		}
+		if got, err := e.deps.dests.ListPoliciesByDestination(ctx, dest.ID); err != nil || len(got) != 0 {
+			t.Errorf("policies of the deleted destination = %d (%v), want 0", len(got), err)
+		}
+	})
+
+	t.Run("a deleted policy does not hold a destination", func(t *testing.T) {
+		e := newTestEnv(t)
+		ctx := context.Background()
+		dest := createDBDestination(t, e.deps, "offsite", "local")
+		policy := createDBPolicy(t, e.deps, "old", createDBAgent(t, e.deps, "agent").ID)
+		if err := e.deps.policies.AddDestination(ctx, &db.PolicyDestination{PolicyID: policy.ID, DestinationID: dest.ID}); err != nil {
+			t.Fatalf("AddDestination: %v", err)
+		}
+		if err := e.deps.policies.Delete(ctx, policy.ID); err != nil {
+			t.Fatalf("Delete policy: %v", err)
+		}
+
+		resp := e.del(t, "/api/v1/destinations/"+dest.ID.String(), e.adminToken(t))
+		assertStatus(t, resp, http.StatusNoContent)
+	})
+}
+
+func TestDestinationHandler_Usage(t *testing.T) {
+	t.Run("lists the policies that use the destination", func(t *testing.T) {
+		e := newTestEnv(t)
+		dest := createDBDestination(t, e.deps, "offsite", "local")
+		policy := createDBPolicy(t, e.deps, "laptop", createDBAgent(t, e.deps, "agent").ID)
+		if err := e.deps.policies.AddDestination(context.Background(), &db.PolicyDestination{PolicyID: policy.ID, DestinationID: dest.ID}); err != nil {
+			t.Fatalf("AddDestination: %v", err)
+		}
+
+		resp := e.get(t, "/api/v1/destinations/"+dest.ID.String()+"/usage", e.adminToken(t))
+		assertStatus(t, resp, http.StatusOK)
+		var data struct {
+			Policies []struct {
+				ID   string `json:"id"`
+				Name string `json:"name"`
+			} `json:"policies"`
+		}
+		decodeData(t, resp, &data)
+		if len(data.Policies) != 1 || data.Policies[0].ID != policy.ID.String() || data.Policies[0].Name != "laptop" {
+			t.Errorf("policies = %+v, want only laptop", data.Policies)
+		}
+	})
+
+	t.Run("an unused destination has an empty list", func(t *testing.T) {
+		e := newTestEnv(t)
+		dest := createDBDestination(t, e.deps, "spare", "local")
+
+		resp := e.get(t, "/api/v1/destinations/"+dest.ID.String()+"/usage", e.adminToken(t))
+		assertStatus(t, resp, http.StatusOK)
+		var data struct {
+			Policies []any `json:"policies"`
+		}
+		decodeData(t, resp, &data)
+		if data.Policies == nil || len(data.Policies) != 0 {
+			t.Errorf("policies = %v, want an empty list", data.Policies)
+		}
+	})
+
+	t.Run("returns 404 for a missing destination", func(t *testing.T) {
+		e := newTestEnv(t)
+		resp := e.get(t, "/api/v1/destinations/00000000-0000-0000-0000-000000000001/usage", e.adminToken(t))
+		assertStatus(t, resp, http.StatusNotFound)
 	})
 }
 

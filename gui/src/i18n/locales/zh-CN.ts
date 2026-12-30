@@ -669,6 +669,12 @@ const zhCN: MessageSchema = {
     checkFailed: '检查此代理的使用情况失败。',
     deleteFailed: '删除代理失败。',
   },
+  destinationDelete: {
+    checking: '正在检查哪些策略使用此目标存储…',
+    policiesUsing: '以下策略备份到此目标存储',
+    confirmDetach: '仍然删除。这些策略将不再备份到这里，并保留其他目标存储。',
+    checkFailed: '检查哪些策略使用此目标存储失败。',
+  },
   policies: {
     title: '策略',
     subtitle: '管理备份策略 — 备份什么、何时备份、备份到哪里。',
