@@ -38,6 +38,7 @@ import (
 	"github.com/arkeep-io/arkeep/server/internal/healthcheck"
 	"github.com/arkeep-io/arkeep/server/internal/metrics"
 	"github.com/arkeep-io/arkeep/server/internal/notification"
+	"github.com/arkeep-io/arkeep/server/internal/policyutil"
 	"github.com/arkeep-io/arkeep/server/internal/repositories"
 	"github.com/arkeep-io/arkeep/server/internal/snapshotsync"
 	"github.com/arkeep-io/arkeep/server/internal/websocket"
@@ -1094,7 +1095,7 @@ func (s *Server) ReportDestinationStatus(ctx context.Context, req *proto.Destina
 	// when the snapshot exists but some files could not be read (R-12), and
 	// that snapshot is a restore point like any other.
 	if req.SnapshotId != "" {
-		s.createSnapshotRecord(ctx, jobID, destID, req.SnapshotId, req.SizeBytes, req.GetSummary(), now)
+		s.createSnapshotRecord(ctx, jobID, destID, "", req.SnapshotId, req.SizeBytes, req.GetSummary(), now)
 	}
 
 	// Release the busy gate (issue #130): this destination's terminal result
@@ -1141,9 +1142,12 @@ func (s *Server) ReportDestinationStatus(ctx context.Context, req *proto.Destina
 // non-fatal — the destination/command result has already been recorded by
 // the caller before this runs.
 //
+// commandSource names the command source the snapshot holds, "" for the
+// snapshot of the policy's paths.
+//
 // The job record is fetched to resolve PolicyID, which is not carried in the
 // DestinationStatusReport proto message.
-func (s *Server) createSnapshotRecord(ctx context.Context, jobID, destID uuid.UUID, snapshotID string, sizeBytes int64, summary *proto.SnapshotSummary, at time.Time) {
+func (s *Server) createSnapshotRecord(ctx context.Context, jobID, destID uuid.UUID, commandSource, snapshotID string, sizeBytes int64, summary *proto.SnapshotSummary, at time.Time) {
 	job, err := s.jobRepo.GetByID(ctx, jobID)
 	if err != nil {
 		s.logger.Warn("createSnapshotRecord: could not fetch job for snapshot creation",
@@ -1154,12 +1158,13 @@ func (s *Server) createSnapshotRecord(ctx context.Context, jobID, destID uuid.UU
 	}
 
 	// Populate Sources from the current policy so the snapshot record
-	// reflects what was backed up. This uses the policy's current sources,
+	// reflects what was backed up: the policy's paths, or the one command
+	// source. This uses the policy's current sources,
 	// which is accurate for the vast majority of cases.
 	snapshotSources := "[]"
 	if job.PolicyID != nil {
 		if policy, pErr := s.policyRepo.GetByID(ctx, *job.PolicyID); pErr == nil {
-			snapshotSources = policy.Sources
+			snapshotSources = policyutil.SnapshotSources(policy.Sources, commandSource)
 		}
 	}
 
@@ -1211,7 +1216,7 @@ func (s *Server) reportCommandSourceStatus(ctx context.Context, req *proto.Desti
 	}
 
 	if req.Status == "succeeded" && req.SnapshotId != "" {
-		s.createSnapshotRecord(ctx, jobID, destID, req.SnapshotId, req.SizeBytes, req.GetSummary(), now)
+		s.createSnapshotRecord(ctx, jobID, destID, req.CommandSourceName, req.SnapshotId, req.SizeBytes, req.GetSummary(), now)
 	}
 
 	s.logger.Info("destination command source status recorded",

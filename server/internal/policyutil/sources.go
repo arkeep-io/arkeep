@@ -61,6 +61,32 @@ func WithoutCommands(sourcesJSON string) string {
 	return string(out)
 }
 
+// SnapshotSources returns the part of a policy's sources JSON that one of its
+// snapshots holds. A backup makes one snapshot of all its paths and one more
+// per command source: command names the command source the snapshot is of, and
+// is empty for the snapshot of the paths. The command line itself is left out,
+// it belongs to the policy. Input that is not a JSON array yields "[]".
+func SnapshotSources(sourcesJSON, command string) string {
+	var entries []json.RawMessage
+	if err := json.Unmarshal([]byte(WithoutCommands(sourcesJSON)), &entries); err != nil {
+		return "[]"
+	}
+	kept := make([]json.RawMessage, 0, len(entries))
+	for _, raw := range entries {
+		var s rawSource
+		isCommand := json.Unmarshal(raw, &s) == nil && s.Type == SourceTypeCommand
+		if isCommand != (command != "") || (isCommand && s.Label != command) {
+			continue
+		}
+		kept = append(kept, raw)
+	}
+	out, err := json.Marshal(kept)
+	if err != nil {
+		return "[]"
+	}
+	return string(out)
+}
+
 func parseSources(sourcesJSON string) ([]rawSource, error) {
 	var sources []rawSource
 	if err := json.Unmarshal([]byte(sourcesJSON), &sources); err != nil {
