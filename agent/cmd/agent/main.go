@@ -243,6 +243,8 @@ func run(ctx context.Context, cfg *config) error {
 		}
 	}
 
+	exec.SetRestoreTestDir(filepath.Join(cfg.stateDir, "restore-tests"))
+
 	// --- Load mTLS credentials from state-dir (written by enrollment) ---
 	// If all three files are present the agent was enrolled previously and can
 	// skip the enrollment step. cfg.grpcTLSCA is only overwritten when it was
