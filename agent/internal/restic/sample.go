@@ -4,12 +4,13 @@ import (
 	"bufio"
 	"cmp"
 	"context"
+	"crypto/rand"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"math"
-	"math/rand/v2"
 	"path"
 	"runtime"
 	"slices"
@@ -106,7 +107,7 @@ type drawnFile struct {
 }
 
 func (d *draw) add(f SampleFile, weight float64) {
-	key := math.Log(1-rand.Float64()) / weight //nolint:gosec // picks files to test, not a secret
+	key := math.Log(randomFraction()) / weight
 	i, _ := slices.BinarySearchFunc(*d, key, func(e drawnFile, k float64) int { return cmp.Compare(k, e.key) })
 	if i >= maxSampleFiles {
 		return
@@ -115,6 +116,13 @@ func (d *draw) add(f SampleFile, weight float64) {
 	if len(*d) > maxSampleFiles {
 		*d = (*d)[:maxSampleFiles]
 	}
+}
+
+// randomFraction returns a random number in (0, 1].
+func randomFraction() float64 {
+	var b [8]byte
+	_, _ = rand.Read(b[:]) // never fails
+	return float64(binary.NativeEndian.Uint64(b[:])>>11+1) / (1 << 53)
 }
 
 type sampler struct {

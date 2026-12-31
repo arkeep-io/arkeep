@@ -70,14 +70,21 @@ func removeRestored(dir string) error {
 	if os.RemoveAll(dir) == nil {
 		return nil
 	}
-	// WalkDir does not follow symbolic links, and reads a folder only after the
-	// function has run on it.
-	_ = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
-		if err == nil && d.IsDir() {
-			_ = os.Chmod(p, 0o700) //nolint:gosec // a folder needs the execute bit
-		}
-		return nil
-	})
+	// An os.Root cannot be led outside dir by a restored symbolic link. WalkDir
+	// reads a folder only after the function has run on it. An error here shows
+	// up again in the RemoveAll below.
+	if root, err := os.OpenRoot(dir); err == nil {
+		_ = fs.WalkDir(root.FS(), ".", func(p string, d fs.DirEntry, err error) error {
+			if err != nil || !d.IsDir() {
+				return nil
+			}
+			if info, err := d.Info(); err == nil {
+				_ = root.Chmod(p, info.Mode().Perm()|0o700)
+			}
+			return nil
+		})
+		_ = root.Close()
+	}
 	return os.RemoveAll(dir)
 }
 
@@ -243,11 +250,11 @@ func (e *Executor) testSnapshot(ctx context.Context, d restic.Destination, snap 
 	if err != nil {
 		return failed("cannot read the free space of %s: %v", dir, err)
 	}
-	if need := uint64(sample.Bytes) + uint64(sample.Bytes)/2; free < need { //nolint:gosec // a sum of file sizes, never negative
+	if need := sample.Bytes + sample.Bytes/2; restic.ClampInt64(free) < need {
 		return snapshotTest{
 			status: restoretest.StatusSkippedDisk,
 			problem: fmt.Sprintf("not tested, the agent has %s free in %s and the test needs %s",
-				formatBytes(restic.ClampInt64(free)), e.restoreTestDir, formatBytes(restic.ClampInt64(need))),
+				formatBytes(restic.ClampInt64(free)), e.restoreTestDir, formatBytes(need)),
 		}
 	}
 
