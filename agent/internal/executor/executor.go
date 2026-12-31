@@ -67,6 +67,11 @@ type StatusReporter interface {
 	// issue #130). Called once per tag. No snapshot/size: a forget never
 	// creates a snapshot.
 	ReportRetentionTagResult(jobID, destinationID, tag, status string, startedAt time.Time, errMsg string)
+	// ReportRestoreTestResult reports the outcome of a restore test
+	// (JOB_TYPE_RESTORE_TEST) of one destination: a restoretest.Status, the
+	// files and bytes that were restored and checked, and, for any status but
+	// passed, the reason.
+	ReportRestoreTestResult(jobID, destinationID, status string, startedAt time.Time, files, bytes int64, reason string)
 	// ReportSnapshotReconcile sends the authoritative set of snapshot IDs still
 	// present in a destination's repository so the server can evict cached
 	// records for snapshots the backup engine has pruned. liveIDs must come from
@@ -247,6 +252,11 @@ type Executor struct {
 	checkEphemeral bool
 	mountinfoPath  string
 
+	// restoreTestDir is the folder restore tests restore into (see
+	// SetRestoreTestDir). freeSpace is diskFree except in tests.
+	restoreTestDir string
+	freeSpace      func(dir string) (uint64, error)
+
 	// cancelledMu protects cancelled — jobs marked for cancellation before
 	// they are dequeued. Populated by Cancel() when a job is still queued.
 	cancelledMu sync.Mutex
@@ -306,6 +316,7 @@ func New(
 		dockerHostRoot: dockerHostRoot,
 		hostname:       hostname,
 		mountinfoPath:  mountcheck.ProcMountInfo,
+		freeSpace:      diskFree,
 		cancelled:      make(map[string]bool),
 		runningCancel:  make(map[string]context.CancelCauseFunc),
 		jobs:           make(map[string]bool),
@@ -575,6 +586,8 @@ func (e *Executor) execute(ctx context.Context, job JobAssignment, sink LogSink,
 		e.executeCheck(jobCtx, job, sink, reporter)
 	case proto.JobType_JOB_TYPE_REPAIR:
 		e.executeRepair(jobCtx, job, sink, reporter)
+	case proto.JobType_JOB_TYPE_RESTORE_TEST:
+		e.executeRestoreTest(jobCtx, job, sink, reporter)
 	default:
 		// JOB_TYPE_BACKUP and unspecified types all run the backup handler.
 		e.executeBackup(jobCtx, job, sink, reporter)

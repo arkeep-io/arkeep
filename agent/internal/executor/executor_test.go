@@ -76,12 +76,20 @@ type retentionTagResult struct {
 	errMsg        string
 }
 
+type restoreTestResult struct {
+	destinationID string
+	status        string
+	files, bytes  int64
+	reason        string
+}
+
 type fakeReporter struct {
 	statuses         []string
 	lastMsg          string
 	destResults      map[string]destResult
 	commandResults   []commandResult
 	retentionResults []retentionTagResult
+	restoreTests     []restoreTestResult
 	snapshotIDs      map[string]string
 }
 
@@ -117,6 +125,10 @@ func (r *fakeReporter) ReportRetentionTagResult(jobID, destinationID, tag, statu
 		status:        status,
 		errMsg:        errMsg,
 	})
+}
+
+func (r *fakeReporter) ReportRestoreTestResult(jobID, destinationID, status string, startedAt time.Time, files, bytes int64, reason string) {
+	r.restoreTests = append(r.restoreTests, restoreTestResult{destinationID: destinationID, status: status, files: files, bytes: bytes, reason: reason})
 }
 
 func (r *fakeReporter) ReportSnapshotReconcile(jobID, destinationID string, liveIDs []string, listedAt time.Time, repoSizeBytes int64) int64 {

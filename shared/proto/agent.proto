@@ -155,6 +155,9 @@ message AgentCapabilities {
   // repository retention scope on a maintenance agent that does not report
   // it: an older agent would ignore the field and skip the pass.
   bool repository_retention = 5;
+  // restore_test is true when the agent handles JOB_TYPE_RESTORE_TEST. The
+  // server does not send restore tests to an agent that does not report it.
+  bool restore_test = 6;
 }
 
 // RegisterResponse contains the identity the server assigns to this agent.
@@ -275,6 +278,11 @@ enum JobType {
   // `restic forget --dry-run --no-lock`, which changes nothing. The job_id
   // carries a correlation_id; the agent responds via ReportForgetPreview.
   JOB_TYPE_FORGET_PREVIEW = 11;
+  // JOB_TYPE_RESTORE_TEST restores a sample of a policy's latest snapshots on
+  // one destination into a scratch folder of the agent, checks it and deletes
+  // it (ADR 0033). The outcome is reported through ReportDestinationStatus,
+  // with restore_test set.
+  JOB_TYPE_RESTORE_TEST = 12;
 }
 
 // ─── ReportJobStatus ─────────────────────────────────────────────────────────
@@ -328,7 +336,8 @@ message DestinationStatusReport {
   string agent_id        = 2;
   // destination_id is the UUID of the destination this report refers to.
   string destination_id  = 3;
-  // status is either "succeeded" or "failed".
+  // status is either "succeeded" or "failed". A restore test reports
+  // "passed", "skipped_size", "skipped_disk" or "failed" (shared/restoretest).
   string status          = 4;
   // snapshot_id is the full restic snapshot ID created by this backup run.
   // Empty when status is "failed".
@@ -366,6 +375,15 @@ message DestinationStatusReport {
   // when no snapshot was created, and on reports from agents built before it
   // existed.
   SnapshotSummary summary = 12;
+  // restore_test is set on the report of a JOB_TYPE_RESTORE_TEST job only.
+  // error then also explains a skipped test.
+  RestoreTestResult restore_test = 13;
+}
+
+// RestoreTestResult is what a restore test restored and checked.
+message RestoreTestResult {
+  int64 files = 1;
+  int64 bytes = 2;
 }
 
 // SnapshotSummary holds the statistics restic records about a snapshot: the

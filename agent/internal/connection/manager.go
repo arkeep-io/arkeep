@@ -545,10 +545,13 @@ func (m *Manager) register(ctx context.Context, client proto.AgentServiceClient)
 	// embedded restic, pinned at build time, has the repair commands.
 	// RepositoryRetention tells it that this agent runs the repository-wide
 	// retention pass and handles JOB_TYPE_FORGET_PREVIEW (issue #559).
+	// RestoreTest tells it that this agent handles JOB_TYPE_RESTORE_TEST
+	// (ADR 0033).
 	caps := &proto.AgentCapabilities{
 		Docker:              m.cfg.DockerAvailable,
 		Repair:              true,
 		RepositoryRetention: true,
+		RestoreTest:         true,
 	}
 
 	resp, err := client.Register(ctx, &proto.RegisterRequest{
@@ -1238,6 +1241,43 @@ func (m *Manager) ReportCommandSourceResult(jobID, destinationID, sourceName, st
 	}
 }
 
+// ReportRestoreTestResult implements executor.StatusReporter. It reports the
+// outcome of a restore test through the same RPC as ReportDestinationResult,
+// distinguished by RestoreTest.
+func (m *Manager) ReportRestoreTestResult(jobID, destinationID, status string, startedAt time.Time, files, bytes int64, reason string) {
+	m.mu.RLock()
+	client := m.client
+	agentID := m.agentID
+	m.mu.RUnlock()
+
+	if client == nil {
+		m.logger.Warn("ReportRestoreTestResult: no active client, result lost",
+			zap.String("job_id", jobID),
+			zap.String("destination_id", destinationID),
+			zap.String("status", status),
+		)
+		return
+	}
+
+	_, err := client.ReportDestinationStatus(m.sessionCtx, &proto.DestinationStatusReport{
+		JobId:         jobID,
+		AgentId:       agentID,
+		DestinationId: destinationID,
+		Status:        status,
+		Error:         reason,
+		StartedAt:     timestamppb.New(startedAt),
+		RestoreTest:   &proto.RestoreTestResult{Files: files, Bytes: bytes},
+	})
+	if err != nil {
+		m.logger.Warn("ReportRestoreTestResult: RPC failed",
+			zap.String("job_id", jobID),
+			zap.String("destination_id", destinationID),
+			zap.String("status", status),
+			zap.Error(err),
+		)
+	}
+}
+
 // ReportRetentionTagResult implements executor.StatusReporter. It reports the
 // outcome of one restic tag's own forget --prune sweep within a standalone
 // retention job (JOB_TYPE_FORGET, issue #130) — the same RPC as
@@ -1343,7 +1383,8 @@ func (m *Manager) protoToJob(p *proto.JobAssignment) (executor.JobAssignment, er
 	}
 
 	switch p.Type {
-	case proto.JobType_JOB_TYPE_BACKUP, proto.JobType_JOB_TYPE_RESTORE, proto.JobType_JOB_TYPE_FORGET, proto.JobType_JOB_TYPE_VERIFY, proto.JobType_JOB_TYPE_REPAIR:
+	case proto.JobType_JOB_TYPE_BACKUP, proto.JobType_JOB_TYPE_RESTORE, proto.JobType_JOB_TYPE_FORGET, proto.JobType_JOB_TYPE_VERIFY, proto.JobType_JOB_TYPE_REPAIR,
+		proto.JobType_JOB_TYPE_RESTORE_TEST:
 		// Handled by the executor — payload is passed through as-is.
 	default:
 		return executor.JobAssignment{}, fmt.Errorf("unsupported job type: %v", p.Type)
