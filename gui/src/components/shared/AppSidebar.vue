@@ -24,12 +24,14 @@ import {
     SidebarMenu,
     SidebarMenuButton,
     SidebarMenuItem,
+    useSidebar,
 } from "@/components/ui/sidebar"
 import { Card, CardContent } from "@/components/ui/card"
 import { useAuthStore } from "@/stores/auth"
 import { useUpdateStore } from "@/stores/update"
-import { computed, onMounted } from "vue"
+import { computed, onMounted, onUnmounted } from "vue"
 import { useI18n } from "vue-i18n"
+import { useRouter } from "vue-router"
 
 interface NavSection {
     title: string
@@ -48,6 +50,12 @@ const updateStore = useUpdateStore();
 const { t } = useI18n();
 
 onMounted(() => updateStore.fetch())
+
+// On a phone the sidebar is a sheet over the page: close it once a link is
+// followed. afterEach also runs for a link to the current page, which a watch
+// on the route would miss. The desktop sidebar has its own state and stays.
+const { setOpenMobile } = useSidebar()
+onUnmounted(useRouter().afterEach(() => setOpenMobile(false)))
 
 const props = withDefaults(defineProps<SidebarProps>(), {
     collapsible: "icon",
