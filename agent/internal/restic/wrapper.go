@@ -39,6 +39,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/arkeep-io/arkeep/agent/internal/childenv"
+	"github.com/arkeep-io/arkeep/shared/s3provider"
 )
 
 // cancelGracePeriod is how long a restic subprocess is given to exit after
@@ -318,11 +319,12 @@ type Wrapper struct {
 	// SetDefaultLimits. Applied in buildCmd.
 	defaultLimits Limits
 
-	// knownHostsDir is a private (0700) directory, created on first use, that
-	// holds the known_hosts files of SFTP destinations with a pinned host key.
-	knownHostsOnce sync.Once
-	knownHostsDir  string
-	knownHostsErr  error
+	// privateDir is a private (0700) directory, created on first use, that
+	// holds the known_hosts files of SFTP destinations with a pinned host key
+	// and the CA bundles of S3 destinations with a custom CA.
+	privateDirOnce sync.Once
+	privateDir     string
+	privateDirErr  error
 }
 
 // NewWrapper extracts the embedded binaries (if needed) and returns a ready
@@ -1656,6 +1658,8 @@ func (w *Wrapper) buildCmd(ctx context.Context, dest Destination, args []string)
 	if strings.HasPrefix(dest.RepoURL, "rclone:") {
 		args = append([]string{"-o", rcloneProgramOption(w.rcloneBin)}, args...)
 	}
+	// The destination's typed S3 options, as global flags like the above.
+	args = append(w.s3Options(dest), args...)
 
 	cmd := exec.CommandContext(ctx, w.resticBin, args...)
 
@@ -1704,13 +1708,64 @@ func (w *Wrapper) resticEnv(dest Destination) (env []string, rejected []string) 
 
 	allowed, rejected := filterDestEnv(dest.Env)
 	for k, v := range allowed {
-		if strings.EqualFold(k, sftpKnownHostsEnv) {
+		switch name := strings.ToUpper(k); {
+		case name == sftpKnownHostsEnv:
 			env = append(env, sftpRcloneEnvPrefix+"KNOWN_HOSTS_FILE="+w.knownHostsFile(v))
-			continue
+		case name == s3provider.EnvCACert:
+			// Like the known_hosts file: the server sends the content,
+			// never a path, so it cannot point restic at a file of its
+			// choosing.
+			if strings.TrimSpace(v) != "" {
+				env = append(env, "RESTIC_CACERT="+w.caCertFile(v))
+			}
+		case s3OptionEnv[name]:
+			// Turned into "-o s3.*" flags by s3Options.
+		default:
+			env = append(env, k+"="+v)
 		}
-		env = append(env, k+"="+v)
 	}
 	return env, rejected
+}
+
+// s3Options returns the "-o s3.*" restic flags for the typed options of an
+// S3 destination (s3provider.Env*). Each value is checked again with the
+// rules the server applied when the destination was saved: an invalid one
+// is dropped and logged, never passed to restic. Options only apply to an S3
+// repository.
+func (w *Wrapper) s3Options(dest Destination) []string {
+	if !strings.HasPrefix(dest.RepoURL, "s3:") {
+		return nil
+	}
+	var opts []string
+	if v, ok := destEnvValue(dest.Env, s3provider.EnvBucketLookup); ok {
+		if v != "" && s3provider.ValidBucketLookup(v) {
+			opts = append(opts, "-o", "s3.bucket-lookup="+v)
+		} else {
+			w.logInvalidOption(s3provider.EnvBucketLookup)
+		}
+	}
+	if v, ok := destEnvValue(dest.Env, s3provider.EnvStorageClass); ok {
+		if v != "" && s3provider.CheckStorageClass(v) == nil {
+			opts = append(opts, "-o", "s3.storage-class="+v)
+		} else {
+			w.logInvalidOption(s3provider.EnvStorageClass)
+		}
+	}
+	if v, ok := destEnvValue(dest.Env, s3provider.EnvListObjectsV1); ok {
+		if v == "true" {
+			opts = append(opts, "-o", "s3.list-objects-v1=true")
+		} else {
+			w.logInvalidOption(s3provider.EnvListObjectsV1)
+		}
+	}
+	return opts
+}
+
+// logInvalidOption logs a destination option that s3Options dropped.
+func (w *Wrapper) logInvalidOption(name string) {
+	if w.logger != nil {
+		w.logger.Warn("dropped an invalid destination option", zap.String("option", name))
+	}
 }
 
 // commandSourceHiddenEnv returns the names of the variables a command source
@@ -1729,24 +1784,39 @@ func (w *Wrapper) commandSourceHiddenEnv(dest Destination) []string {
 	return slices.Compact(names)
 }
 
-// knownHostsFile writes content to a file named after its hash in the
+// knownHostsFile writes the known_hosts content of an SFTP destination to a
+// private file and returns its path (see privateFile). On failure rclone gets
+// a path it cannot open, so it fails instead of connecting without checking
+// the host key.
+func (w *Wrapper) knownHostsFile(content string) string {
+	return w.privateFile(content, "known_hosts", "the SFTP host key cannot be checked")
+}
+
+// caCertFile writes the custom CA bundle of an S3 destination to a private
+// file and returns its path (see privateFile). On failure restic gets a path
+// it cannot open and fails, rather than falling back to the system roots.
+func (w *Wrapper) caCertFile(content string) string {
+	return w.privateFile(content, "ca.pem", "the custom CA of the destination cannot be used")
+}
+
+// privateFile writes content to a file named after its hash in the
 // wrapper's private directory and returns its path. The directory is created
 // with a random name and mode 0700, so no other local user can plant a file
-// there. On failure it returns a path that cannot be opened: rclone then fails
-// instead of connecting without checking the host key.
-func (w *Wrapper) knownHostsFile(content string) string {
-	w.knownHostsOnce.Do(func() {
-		w.knownHostsDir, w.knownHostsErr = os.MkdirTemp("", "arkeep-known-hosts-")
+// there. On failure it logs why, with consequence, and returns a path named
+// after name that cannot be opened.
+func (w *Wrapper) privateFile(content, name, consequence string) string {
+	w.privateDirOnce.Do(func() {
+		w.privateDir, w.privateDirErr = os.MkdirTemp("", "arkeep-private-")
 	})
-	unavailable := filepath.Join(os.DevNull, "known_hosts")
-	if w.knownHostsErr != nil {
-		w.logError("cannot create the known_hosts directory: the SFTP host key cannot be checked", w.knownHostsErr)
+	unavailable := filepath.Join(os.DevNull, name)
+	if w.privateDirErr != nil {
+		w.logError("cannot create the private directory: "+consequence, w.privateDirErr)
 		return unavailable
 	}
 	sum := sha256.Sum256([]byte(content))
-	path := filepath.Join(w.knownHostsDir, hex.EncodeToString(sum[:]))
+	path := filepath.Join(w.privateDir, hex.EncodeToString(sum[:]))
 	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
-		w.logError("cannot write the known_hosts file: the SFTP host key cannot be checked", err)
+		w.logError("cannot write the "+name+" file: "+consequence, err)
 		return unavailable
 	}
 	return path

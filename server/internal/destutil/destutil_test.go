@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/arkeep-io/arkeep/server/internal/db"
+	"github.com/arkeep-io/arkeep/shared/s3provider"
 )
 
 func TestBuildRepoURL(t *testing.T) {
@@ -236,6 +237,44 @@ func TestBuildEnvS3Region(t *testing.T) {
 			}
 			if tt.creds != "" && (env["AWS_ACCESS_KEY_ID"] != "ak" || env["AWS_SECRET_ACCESS_KEY"] != "sk") {
 				t.Errorf("credentials not mapped: %v", env)
+			}
+		})
+	}
+}
+
+func TestBuildEnvS3Options(t *testing.T) {
+	const ca = "-----BEGIN CERTIFICATE-----\\nAAAA\\n-----END CERTIFICATE-----\\n"
+	tests := []struct {
+		name   string
+		config string
+		want   map[string]string
+	}{
+		{
+			name:   "defaults send nothing",
+			config: `{"bucket":"b","endpoint":"s3.example.com","bucket_lookup":"auto","storage_class":"","list_objects_v1":"false","ca_cert":" "}`,
+			want:   map[string]string{},
+		},
+		{
+			name:   "every option",
+			config: `{"bucket":"b","endpoint":"s3.example.com","bucket_lookup":"dns","storage_class":"STANDARD_IA","list_objects_v1":"true","ca_cert":"` + ca + `"}`,
+			want: map[string]string{
+				s3provider.EnvBucketLookup:  "dns",
+				s3provider.EnvStorageClass:  "STANDARD_IA",
+				s3provider.EnvListObjectsV1: "true",
+				s3provider.EnvCACert:        "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----",
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			env := BuildEnv(&db.Destination{Type: "s3", Config: tt.config})
+			if len(env) != len(tt.want) {
+				t.Fatalf("BuildEnv = %v, want %v", env, tt.want)
+			}
+			for k, v := range tt.want {
+				if env[k] != v {
+					t.Errorf("%s = %q, want %q", k, env[k], v)
+				}
 			}
 		})
 	}

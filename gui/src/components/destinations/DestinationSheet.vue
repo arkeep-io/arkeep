@@ -8,6 +8,20 @@ import { integerInRange, isHttpURL, MAX_RETENTION_KEEP } from '@/lib/validation'
 import { staleAfterHours, staleHours, staleHoursRule, staleMode, type StaleMode } from '@/lib/staleness'
 import { api, apiErrorMessage } from '@/services/api'
 import { summariseImport } from '@/lib/importSummary'
+import {
+    S3_PROVIDERS,
+    OTHER_PROVIDER_ID,
+    endpointShapes,
+    fillEndpoint,
+    findProvider,
+    looksLikeCACert,
+    matchEndpoint,
+    noteKey,
+    storageClassProblem,
+    validBucketName,
+    validEndpoint,
+    type BucketLookup,
+} from '@/lib/s3Providers'
 import type { ApiResponse, CheckMode, CreateDestinationResponse, Destination, ImportDestinationResponse } from '@/types'
 import { AsyncCombobox } from '@/components/ui/async-combobox'
 import {
@@ -32,14 +46,16 @@ import StaleAlertField from '@/components/shared/StaleAlertField.vue'
 import {
     Select,
     SelectContent,
+    SelectGroup,
     SelectItem,
+    SelectLabel,
     SelectTrigger,
     SelectValue,
 } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import { Separator } from '@/components/ui/separator'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
-import { AlertCircle, AlertTriangle, Archive, CheckCircle2, Loader2 } from '@lucide/vue'
+import { AlertCircle, AlertTriangle, Archive, CheckCircle2, ChevronDown, ExternalLink, Loader2 } from '@lucide/vue'
 
 // ---------------------------------------------------------------------------
 // Props / emits
@@ -58,7 +74,7 @@ const emit = defineEmits<{
     saved: []
 }>()
 
-const { t } = useI18n()
+const { t, te } = useI18n()
 
 const isEdit = computed(() => !!props.destination)
 // Clone mode: pre-filled from an existing destination but created anew. isEdit
@@ -96,6 +112,36 @@ const configSchemas: Record<DestType, z.ZodObject<any>> = {
         endpoint: z.string().min(1, { error: () => t('destinationSheet.validation.endpointRequired') }),
         region: z.string().optional(),
         prefix: z.string().optional(),
+        provider: z.string(),
+        bucket_lookup: z.string(),
+        storage_class: z.string(),
+        list_objects_v1: z.string(),
+        ca_cert: z.string(),
+    }).superRefine((c, ctx) => {
+        // The checks of the server (shared/s3provider), so that a mistake
+        // shows on its field before saving.
+        const issue = (path: string, message: string) => ctx.addIssue({ code: 'custom', path: [path], message })
+        const provider = findProvider(c.provider)
+        if (c.bucket && !validBucketName(provider, c.bucket)) {
+            const rule = { dns: 'bucketNameDns', no_dots: 'bucketNameNoDots', b2: 'bucketNameB2', compatible: 'bucketNameCompatible' }[provider.bucket_names || 'dns']
+            issue('bucket', t(`destinationSheet.validation.${rule}`))
+        }
+        const endpointShape = !c.endpoint || validEndpoint(c.endpoint)
+        if (!endpointShape) issue('endpoint', t('destinationSheet.validation.endpointFormat'))
+        const endpoint = c.endpoint && endpointShape ? matchEndpoint(provider, c.endpoint) : { ok: true, region: '' }
+        if (!endpoint.ok) {
+            issue('endpoint', t('destinationSheet.validation.endpointProvider', { provider: provider.name, shapes: endpointShapes(provider) }))
+        }
+        const region = c.region?.trim() ?? ''
+        if (region && provider.regions.length > 0 && !provider.regions.includes(region)) {
+            issue('region', t('destinationSheet.validation.regionNotInList', { regions: provider.regions.join(', ') }))
+        } else if (region && endpoint.region && region !== endpoint.region) {
+            issue('region', t('destinationSheet.validation.regionMismatch', { region: endpoint.region }))
+        }
+        const storageClass = storageClassProblem(c.storage_class)
+        if (storageClass === 'format') issue('storage_class', t('destinationSheet.validation.storageClassFormat'))
+        if (storageClass === 'archive') issue('storage_class', t('destinationSheet.validation.storageClassArchive'))
+        if (!looksLikeCACert(c.ca_cert)) issue('ca_cert', t('destinationSheet.validation.caCertFormat'))
     }),
     sftp: z.object({
         host: z.string().min(1, { error: () => t('destinationSheet.validation.hostRequired') }),
@@ -189,6 +235,8 @@ function defaultValues() {
         type: 'local' as DestType,
         local_path: '',
         s3_bucket: '', s3_endpoint: '', s3_region: '', s3_prefix: '', s3_access_key: '', s3_secret_key: '',
+        s3_provider: OTHER_PROVIDER_ID, s3_bucket_lookup: 'auto' as BucketLookup, s3_storage_class: '',
+        s3_list_objects_v1: false, s3_ca_cert: '',
         sftp_host: '', sftp_port: '', sftp_user: '', sftp_path: '', sftp_password: '', sftp_private_key: '',
         sftp_host_key: '',
         rest_url: '', rest_user: '', rest_password: '',
@@ -249,6 +297,11 @@ function configAndCreds(v: FormValues): { config: Record<string, string>; creds:
                     endpoint: v.s3_endpoint.trim().replace(/\/+$/, ''),
                     region: v.s3_region,
                     prefix: v.s3_prefix,
+                    provider: v.s3_provider,
+                    bucket_lookup: v.s3_bucket_lookup,
+                    storage_class: v.s3_storage_class.trim(),
+                    list_objects_v1: v.s3_list_objects_v1 ? 'true' : 'false',
+                    ca_cert: v.s3_ca_cert.trim(),
                 },
                 creds: { access_key: v.s3_access_key, secret_key: v.s3_secret_key },
             }
@@ -304,6 +357,8 @@ const schema = toTypedSchema(
         local_path: z.string(),
         s3_bucket: z.string(), s3_endpoint: z.string(), s3_region: z.string(), s3_prefix: z.string(),
         s3_access_key: z.string(), s3_secret_key: z.string(),
+        s3_provider: z.string(), s3_bucket_lookup: z.enum(['auto', 'path', 'dns']), s3_storage_class: z.string(),
+        s3_list_objects_v1: z.boolean(), s3_ca_cert: z.string(),
         sftp_host: z.string(), sftp_port: z.string(), sftp_user: z.string(), sftp_path: z.string(),
         sftp_password: z.string(), sftp_private_key: z.string(), sftp_host_key: z.string(),
         rest_url: z.string(), rest_user: z.string(), rest_password: z.string(),
@@ -431,7 +486,12 @@ const { value: selectedType } = useField<DestType>('type')
 const { value: localPath, errorMessage: localPathError } = useField<string>('local_path')
 const { value: s3Bucket, errorMessage: s3BucketError } = useField<string>('s3_bucket')
 const { value: s3Endpoint, errorMessage: s3EndpointError } = useField<string>('s3_endpoint')
-const { value: s3Region } = useField<string>('s3_region')
+const { value: s3Region, errorMessage: s3RegionError } = useField<string>('s3_region')
+const { value: s3Provider } = useField<string>('s3_provider')
+const { value: s3BucketLookup } = useField<BucketLookup>('s3_bucket_lookup')
+const { value: s3StorageClass, errorMessage: s3StorageClassError } = useField<string>('s3_storage_class')
+const { value: s3ListObjectsV1 } = useField<boolean>('s3_list_objects_v1')
+const { value: s3CACert, errorMessage: s3CACertError } = useField<string>('s3_ca_cert')
 const { value: s3Prefix } = useField<string>('s3_prefix')
 const { value: s3AccessKey, errorMessage: s3AccessKeyError } = useField<string>('s3_access_key')
 const { value: s3SecretKey, errorMessage: s3SecretKeyError } = useField<string>('s3_secret_key')
@@ -527,6 +587,81 @@ const backupCanDelete = computed(() =>
 )
 
 // ---------------------------------------------------------------------------
+// S3 provider presets (shared/s3provider, mirrored in s3Providers.json)
+// ---------------------------------------------------------------------------
+
+const s3ProviderDef = computed(() => findProvider(s3Provider.value))
+
+const S3_PROVIDER_GROUPS = computed(() => [
+    { key: 'cloud', label: t('destinationSheet.s3ProviderGroups.cloud') },
+    { key: 'self_hosted', label: t('destinationSheet.s3ProviderGroups.selfHosted') },
+    { key: 'other', label: t('destinationSheet.s3ProviderGroups.other') },
+].map((g) => ({ ...g, providers: S3_PROVIDERS.filter((p) => p.group === g.key) })))
+
+function providerLabel(id: string, name: string): string {
+    return id === OTHER_PROVIDER_ID ? t('destinationSheet.s3ProviderOther') : name
+}
+
+// Facts about the chosen provider, shown under the picker.
+const s3ProviderFacts = computed(() => {
+    const p = s3ProviderDef.value
+    if (p.id === OTHER_PROVIDER_ID) return []
+    const lock = { s3: 's3LockS3', provider: 's3LockProvider', none: 's3LockNone', unknown: 's3LockUnknown' }[p.object_lock]
+    const facts = [t(`destinationSheet.${lock}`)]
+    if (p.object_lock === 's3' && p.object_lock_at_creation) facts.push(t('destinationSheet.s3LockAtCreation'))
+    if (p.min_storage_days > 0) facts.push(t('destinationSheet.s3MinStorage', { days: p.min_storage_days }))
+    const note = noteKey(p.id)
+    if (te(note)) facts.push(t(note))
+    return facts
+})
+
+const s3EndpointPlaceholder = computed(() =>
+    s3ProviderDef.value.endpoints.length > 0
+        ? endpointShapes({ ...s3ProviderDef.value, endpoints: s3ProviderDef.value.endpoints.slice(0, 1) })
+        : t('destinationSheet.endpointPlaceholder'),
+)
+
+const showS3Advanced = ref(false)
+
+// onProviderChange applies the preset the user picked: its bucket lookup,
+// its default region, and its endpoint when nothing is left to guess. An
+// endpoint the user typed that fits the new provider is kept.
+function onProviderChange(id: string) {
+    const previous = s3ProviderDef.value
+    const p = findProvider(id)
+    s3Provider.value = p.id
+    s3BucketLookup.value = p.bucket_lookup
+    if (p.regions.length > 0 ? !p.regions.includes(s3Region.value) : !s3Region.value) {
+        s3Region.value = p.default_region
+    }
+    const endpoint = s3Endpoint.value.trim()
+    const fitsNew = !!endpoint && p.endpoints.length > 0 && matchEndpoint(p, endpoint).ok
+    const fromPrevious = !!endpoint && previous.endpoints.length > 0 && matchEndpoint(previous, endpoint).ok
+    if (!fitsNew && (!endpoint || fromPrevious || p.endpoints.length > 0)) {
+        s3Endpoint.value = fillEndpoint(p, s3Region.value)
+    }
+}
+
+// A region picked from a fixed list moves an endpoint built from the
+// provider's shape to that region.
+watch(s3Region, (region) => {
+    const p = s3ProviderDef.value
+    if (p.regions.length === 0 || !p.endpoints[0]?.includes('{region}')) return
+    const current = matchEndpoint(p, s3Endpoint.value)
+    if (!s3Endpoint.value.trim() || (current.ok && current.region && current.region !== region)) {
+        const filled = fillEndpoint(p, region)
+        if (filled) s3Endpoint.value = filled
+    }
+})
+
+// An endpoint that carries its region fills in an empty region field.
+watch(s3Endpoint, (endpoint) => {
+    if (s3Region.value.trim()) return
+    const m = matchEndpoint(s3ProviderDef.value, endpoint)
+    if (m.ok && m.region) s3Region.value = m.region
+})
+
+// ---------------------------------------------------------------------------
 // Reset / populate
 // ---------------------------------------------------------------------------
 
@@ -588,6 +723,11 @@ function valuesFromDestination(dest: Destination, asClone: boolean): FormValues 
             values.s3_endpoint = config.endpoint || 's3.amazonaws.com'
             values.s3_region = config.region ?? ''
             values.s3_prefix = config.prefix ?? ''
+            values.s3_provider = findProvider(config.provider).id
+            values.s3_bucket_lookup = (['path', 'dns'].includes(config.bucket_lookup ?? '') ? config.bucket_lookup : 'auto') as BucketLookup
+            values.s3_storage_class = config.storage_class ?? ''
+            values.s3_list_objects_v1 = config.list_objects_v1 === 'true'
+            values.s3_ca_cert = config.ca_cert ?? ''
             break
         case 'sftp':
             values.sftp_host = config.host ?? ''
@@ -613,7 +753,10 @@ watch(
     (open) => {
         if (!open) return
         const source = props.destination ?? props.cloneFrom ?? null
-        resetFields(source ? valuesFromDestination(source, !props.destination) : defaultValues())
+        const values = source ? valuesFromDestination(source, !props.destination) : defaultValues()
+        resetFields(values)
+        showS3Advanced.value = values.s3_bucket_lookup !== findProvider(values.s3_provider).bucket_lookup
+            || !!values.s3_storage_class || values.s3_list_objects_v1 || !!values.s3_ca_cert
         // Cloning starts a fresh destination — any "needs review" flag belongs
         // to the original row, not the copy.
         retentionNeedsReview.value = !!props.destination?.retention_needs_review
@@ -841,6 +984,40 @@ function onOpenChange(value: boolean) {
                     <!-- ── S3 ── -->
                     <template v-if="selectedType === 's3'">
                         <Field>
+                            <FieldLabel for="s3-provider">{{ t('destinationSheet.s3Provider') }}</FieldLabel>
+                            <Select :model-value="s3Provider" @update:model-value="onProviderChange(String($event))">
+                                <SelectTrigger id="s3-provider">
+                                    <SelectValue />
+                                </SelectTrigger>
+                                <SelectContent>
+                                    <SelectGroup v-for="g in S3_PROVIDER_GROUPS" :key="g.key">
+                                        <SelectLabel>{{ g.label }}</SelectLabel>
+                                        <SelectItem v-for="p in g.providers" :key="p.id" :value="p.id">
+                                            {{ providerLabel(p.id, p.name) }}
+                                        </SelectItem>
+                                    </SelectGroup>
+                                </SelectContent>
+                            </Select>
+                            <p class="text-muted-foreground text-xs">
+                                {{ t('destinationSheet.s3ProviderHelp') }}
+                            </p>
+                            <div v-if="s3ProviderFacts.length" data-testid="s3-provider-facts"
+                                class="bg-muted/40 space-y-1 rounded-md border p-3 text-xs">
+                                <p v-for="fact in s3ProviderFacts" :key="fact">{{ fact }}</p>
+                                <p class="text-muted-foreground flex flex-wrap gap-x-3 gap-y-1 pt-1">
+                                    <a v-if="s3ProviderDef.docs_url" :href="s3ProviderDef.docs_url" target="_blank" rel="noopener noreferrer"
+                                        class="inline-flex items-center gap-1 underline underline-offset-2 hover:text-foreground">
+                                        {{ t('destinationSheet.s3Docs') }} <ExternalLink class="size-3" />
+                                    </a>
+                                    <a v-if="s3ProviderDef.keys_url" :href="s3ProviderDef.keys_url" target="_blank" rel="noopener noreferrer"
+                                        class="inline-flex items-center gap-1 underline underline-offset-2 hover:text-foreground">
+                                        {{ t('destinationSheet.s3Keys') }} <ExternalLink class="size-3" />
+                                    </a>
+                                    <span>{{ t('destinationSheet.s3VerifiedOn', { date: s3ProviderDef.verified_on }) }}</span>
+                                </p>
+                            </div>
+                        </Field>
+                        <Field>
                             <FieldLabel for="s3-bucket">{{ t('destinationSheet.bucket') }}</FieldLabel>
                             <Input id="s3-bucket" v-model="s3Bucket" :placeholder="t('destinationSheet.bucketPlaceholder')" autocomplete="off"
                                 :class="s3BucketError ? 'border-destructive focus-visible:ring-destructive/30' : ''" />
@@ -849,10 +1026,13 @@ function onOpenChange(value: boolean) {
                         <Field>
                             <FieldLabel for="s3-endpoint">{{ t('destinationSheet.endpoint') }}</FieldLabel>
                             <Input id="s3-endpoint" v-model="s3Endpoint" autocomplete="off"
-                                :placeholder="t('destinationSheet.endpointPlaceholder')"
+                                :placeholder="s3EndpointPlaceholder"
                                 :class="s3EndpointError ? 'border-destructive focus-visible:ring-destructive/30' : ''" />
                             <FieldError v-if="s3EndpointError">{{ s3EndpointError }}</FieldError>
-                            <p class="text-muted-foreground text-xs">
+                            <p v-if="s3ProviderDef.endpoints.length" class="text-muted-foreground text-xs">
+                                {{ t('destinationSheet.s3EndpointShapes', { shapes: endpointShapes(s3ProviderDef) }) }}
+                            </p>
+                            <p v-else class="text-muted-foreground text-xs">
                                 {{ t('destinationSheet.endpointHelp') }}
                             </p>
                         </Field>
@@ -861,7 +1041,19 @@ function onOpenChange(value: boolean) {
                                 <FieldLabel for="s3-region">
                                     {{ t('destinationSheet.region') }} <span class="text-muted-foreground font-normal">{{ t('common.optional') }}</span>
                                 </FieldLabel>
-                                <Input id="s3-region" v-model="s3Region" placeholder="us-east-1" autocomplete="off" />
+                                <Select v-if="s3ProviderDef.regions.length" :model-value="s3Region"
+                                    @update:model-value="s3Region = String($event)">
+                                    <SelectTrigger id="s3-region"
+                                        :class="s3RegionError ? 'border-destructive focus-visible:ring-destructive/30' : ''">
+                                        <SelectValue :placeholder="t('destinationSheet.s3RegionChoose')" />
+                                    </SelectTrigger>
+                                    <SelectContent>
+                                        <SelectItem v-for="r in s3ProviderDef.regions" :key="r" :value="r">{{ r }}</SelectItem>
+                                    </SelectContent>
+                                </Select>
+                                <Input v-else id="s3-region" v-model="s3Region" :placeholder="s3ProviderDef.default_region || 'us-east-1'" autocomplete="off"
+                                    :class="s3RegionError ? 'border-destructive focus-visible:ring-destructive/30' : ''" />
+                                <FieldError v-if="s3RegionError">{{ s3RegionError }}</FieldError>
                             </Field>
                             <Field>
                                 <FieldLabel for="s3-prefix">
@@ -870,6 +1062,61 @@ function onOpenChange(value: boolean) {
                                 <Input id="s3-prefix" v-model="s3Prefix" placeholder="backups/" autocomplete="off" />
                             </Field>
                         </div>
+
+                        <button type="button" data-testid="s3-advanced-toggle"
+                            class="text-muted-foreground hover:text-foreground flex items-center gap-1 self-start text-sm"
+                            :aria-expanded="showS3Advanced" @click="showS3Advanced = !showS3Advanced">
+                            <ChevronDown class="size-4 transition-transform" :class="showS3Advanced ? '' : '-rotate-90'" />
+                            {{ t('destinationSheet.s3Advanced') }}
+                        </button>
+                        <template v-if="showS3Advanced">
+                            <Field>
+                                <FieldLabel for="s3-bucket-lookup">{{ t('destinationSheet.s3BucketLookup') }}</FieldLabel>
+                                <Select :model-value="s3BucketLookup" @update:model-value="s3BucketLookup = $event as BucketLookup">
+                                    <SelectTrigger id="s3-bucket-lookup">
+                                        <SelectValue />
+                                    </SelectTrigger>
+                                    <SelectContent>
+                                        <SelectItem value="auto">{{ t('destinationSheet.s3BucketLookupAuto') }}</SelectItem>
+                                        <SelectItem value="path">{{ t('destinationSheet.s3BucketLookupPath') }}</SelectItem>
+                                        <SelectItem value="dns">{{ t('destinationSheet.s3BucketLookupDns') }}</SelectItem>
+                                    </SelectContent>
+                                </Select>
+                                <p class="text-muted-foreground text-xs">{{ t('destinationSheet.s3BucketLookupHelp') }}</p>
+                            </Field>
+                            <Field>
+                                <FieldLabel for="s3-storage-class">
+                                    {{ t('destinationSheet.s3StorageClass') }} <span class="text-muted-foreground font-normal">{{ t('common.optional') }}</span>
+                                </FieldLabel>
+                                <Input id="s3-storage-class" v-model="s3StorageClass" list="s3-storage-classes" placeholder="STANDARD" autocomplete="off"
+                                    class="font-mono"
+                                    :class="s3StorageClassError ? 'border-destructive focus-visible:ring-destructive/30' : ''" />
+                                <datalist id="s3-storage-classes">
+                                    <option v-for="c in s3ProviderDef.storage_classes" :key="c" :value="c" />
+                                </datalist>
+                                <FieldError v-if="s3StorageClassError">{{ s3StorageClassError }}</FieldError>
+                                <p v-else class="text-muted-foreground text-xs">{{ t('destinationSheet.s3StorageClassHelp') }}</p>
+                            </Field>
+                            <div class="flex items-center justify-between">
+                                <div>
+                                    <p class="text-sm font-medium">{{ t('destinationSheet.s3ListObjectsV1') }}</p>
+                                    <p class="text-muted-foreground text-xs">{{ t('destinationSheet.s3ListObjectsV1Help') }}</p>
+                                </div>
+                                <Switch :model-value="s3ListObjectsV1"
+                                    @update:model-value="s3ListObjectsV1 = $event" />
+                            </div>
+                            <Field>
+                                <FieldLabel for="s3-ca-cert">
+                                    {{ t('destinationSheet.s3CACert') }} <span class="text-muted-foreground font-normal">{{ t('common.optional') }}</span>
+                                </FieldLabel>
+                                <textarea id="s3-ca-cert" v-model="s3CACert" rows="3"
+                                    placeholder="-----BEGIN CERTIFICATE-----"
+                                    class="border-input bg-background placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-ring/50 flex w-full rounded-md border px-3 py-2 text-sm shadow-xs transition-[color,box-shadow] focus-visible:ring-[3px] resize-none font-mono"
+                                    :class="s3CACertError ? 'border-destructive focus-visible:ring-destructive/30' : ''" />
+                                <FieldError v-if="s3CACertError">{{ s3CACertError }}</FieldError>
+                                <p v-else class="text-muted-foreground text-xs">{{ t('destinationSheet.s3CACertHelp') }}</p>
+                            </Field>
+                        </template>
 
                         <Separator />
                         <p class="text-sm font-medium">{{ t('destinationSheet.credentials') }}</p>

@@ -16,6 +16,8 @@ import (
 	"time"
 
 	"go.uber.org/zap"
+
+	"github.com/arkeep-io/arkeep/shared/s3provider"
 )
 
 // TestParseResticStats verifies the repository size is extracted from
@@ -577,6 +579,113 @@ func TestBuildCmd_ResticCacheDir(t *testing.T) {
 				t.Errorf("RESTIC_CACHE_DIR = %q, want %q", got, tt.want)
 			}
 		})
+	}
+}
+
+// TestBuildCmd_S3Options: the typed S3 options of a destination become
+// global "-o s3.*" flags, checked again on the agent, and never reach restic
+// as environment variables.
+func TestBuildCmd_S3Options(t *testing.T) {
+	tests := []struct {
+		name    string
+		repoURL string
+		env     map[string]string
+		want    []string
+	}{
+		{
+			name:    "every option",
+			repoURL: "s3:s3.example.com/bucket",
+			env: map[string]string{
+				s3provider.EnvBucketLookup:  "dns",
+				s3provider.EnvStorageClass:  "STANDARD_IA",
+				s3provider.EnvListObjectsV1: "true",
+			},
+			want: []string{"-o", "s3.bucket-lookup=dns", "-o", "s3.storage-class=STANDARD_IA", "-o", "s3.list-objects-v1=true"},
+		},
+		{
+			name:    "names compared case-insensitively",
+			repoURL: "s3:s3.example.com/bucket",
+			env:     map[string]string{strings.ToLower(s3provider.EnvBucketLookup): "path"},
+			want:    []string{"-o", "s3.bucket-lookup=path"},
+		},
+		{
+			name:    "invalid values are dropped",
+			repoURL: "s3:s3.example.com/bucket",
+			env: map[string]string{
+				s3provider.EnvBucketLookup:  "path -o s3.unsafe-anonymous-auth=true",
+				s3provider.EnvStorageClass:  "DEEP_ARCHIVE",
+				s3provider.EnvListObjectsV1: "yes",
+			},
+			want: nil,
+		},
+		{
+			name:    "not applied to other repositories",
+			repoURL: "rest:https://rest.example.com/repo",
+			env:     map[string]string{s3provider.EnvBucketLookup: "dns"},
+			want:    nil,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			w := &Wrapper{resticBin: "/fake/restic", rcloneBin: "/fake/rclone", logger: zap.NewNop()}
+			dest := Destination{Type: DestS3, RepoURL: tt.repoURL, Env: tt.env}
+
+			cmd := w.buildCmd(context.Background(), dest, []string{"snapshots"})
+
+			want := append([]string{"/fake/restic"}, tt.want...)
+			want = append(want, "snapshots")
+			if !slices.Equal(cmd.Args, want) {
+				t.Errorf("args = %q, want %q", cmd.Args, want)
+			}
+			for _, kv := range cmd.Env {
+				if strings.HasPrefix(strings.ToUpper(kv), "ARKEEP_S3_") {
+					t.Errorf("option variable passed to restic: %q", kv)
+				}
+			}
+		})
+	}
+}
+
+// TestBuildCmd_S3CACert: a custom CA bundle is written to a private file
+// that RESTIC_CACERT points at; the server only ever sends the content.
+func TestBuildCmd_S3CACert(t *testing.T) {
+	const bundle = "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----"
+	w := &Wrapper{resticBin: "/fake/restic", rcloneBin: "/fake/rclone", logger: zap.NewNop()}
+	dest := Destination{Type: DestS3, RepoURL: "s3:s3.example.com/bucket", Env: map[string]string{
+		s3provider.EnvCACert: bundle,
+		// A path chosen by the server is not on the allowlist.
+		"RESTIC_CACERT": "/etc/shadow",
+	}}
+
+	cmd := w.buildCmd(context.Background(), dest, []string{"snapshots"})
+
+	path := envVar(cmd.Env, "RESTIC_CACERT")
+	if path == "" || path == "/etc/shadow" {
+		t.Fatalf("RESTIC_CACERT = %q, want a private file", path)
+	}
+	content, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(content) != bundle {
+		t.Errorf("CA file content = %q, want %q", content, bundle)
+	}
+	if runtime.GOOS != "windows" {
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Mode().Perm() != 0o600 {
+			t.Errorf("CA file mode = %v, want 0600", info.Mode().Perm())
+		}
+	}
+	if envVar(cmd.Env, s3provider.EnvCACert) != "" {
+		t.Error("the CA bundle itself is passed to restic as a variable")
+	}
+
+	dest.Env = map[string]string{s3provider.EnvCACert: "  "}
+	if p := envVar(w.buildCmd(context.Background(), dest, nil).Env, "RESTIC_CACERT"); p != "" {
+		t.Errorf("blank CA bundle set RESTIC_CACERT = %q", p)
 	}
 }
 

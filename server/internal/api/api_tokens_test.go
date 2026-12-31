@@ -630,7 +630,7 @@ func TestAPITokens_DestinationCredentialsTakeASession(t *testing.T) {
 	session := e.tokenForUser(t, adminID, "admin")
 	s3 := map[string]any{
 		"name": "offsite", "type": "s3",
-		"config":      `{"bucket":"b","endpoint":"s3.example.com"}`,
+		"config":      `{"bucket":"backups","endpoint":"s3.example.com"}`,
 		"credentials": `{"access_key":"a","secret_key":"s"}`,
 	}
 

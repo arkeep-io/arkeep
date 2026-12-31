@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/arkeep-io/arkeep/server/internal/db"
+	"github.com/arkeep-io/arkeep/shared/s3provider"
 )
 
 // sftpRcloneRemote is the fixed name of the synthetic rclone remote used to
@@ -189,17 +190,11 @@ func BuildEnv(dest *db.Destination) map[string]string {
 		buildSFTPEnv(dest, env)
 		return env
 	}
-	// The GUI stores the S3 region in Config (DestinationSheet.vue); it is
-	// not a secret and must be applied even when no credentials are set.
+	// The GUI stores the S3 region and options in Config
+	// (DestinationSheet.vue); they are not secrets and must be applied even
+	// when no credentials are set.
 	if dest.Type == "s3" {
-		var cfg struct {
-			Region string `json:"region"`
-		}
-		if err := json.Unmarshal([]byte(dest.Config), &cfg); err == nil {
-			if region := strings.TrimSpace(cfg.Region); region != "" {
-				env["AWS_DEFAULT_REGION"] = region
-			}
-		}
+		buildS3OptionsEnv(dest, env)
 	}
 	if dest.Credentials == "" {
 		return env
@@ -244,6 +239,38 @@ func BuildEnv(dest *db.Destination) map[string]string {
 	}
 
 	return env
+}
+
+// buildS3OptionsEnv adds the region and the typed S3 options of an S3
+// destination to env. The options travel as s3provider.Env* variables, which
+// the agent turns into restic "-o s3.*" flags after checking them again;
+// defaults are left out so that restic keeps its own.
+func buildS3OptionsEnv(dest *db.Destination, env map[string]string) {
+	var cfg struct {
+		Region        string `json:"region"`
+		BucketLookup  string `json:"bucket_lookup"`
+		StorageClass  string `json:"storage_class"`
+		ListObjectsV1 string `json:"list_objects_v1"`
+		CACert        string `json:"ca_cert"`
+	}
+	if err := json.Unmarshal([]byte(dest.Config), &cfg); err != nil {
+		return
+	}
+	if region := strings.TrimSpace(cfg.Region); region != "" {
+		env["AWS_DEFAULT_REGION"] = region
+	}
+	if v := strings.TrimSpace(cfg.BucketLookup); v != "" && v != s3provider.BucketLookupAuto {
+		env[s3provider.EnvBucketLookup] = v
+	}
+	if v := strings.TrimSpace(cfg.StorageClass); v != "" {
+		env[s3provider.EnvStorageClass] = v
+	}
+	if strings.TrimSpace(cfg.ListObjectsV1) == "true" {
+		env[s3provider.EnvListObjectsV1] = "true"
+	}
+	if v := strings.TrimSpace(cfg.CACert); v != "" {
+		env[s3provider.EnvCACert] = v
+	}
 }
 
 // buildSFTPEnv populates env with the RCLONE_CONFIG_<REMOTE>_* variables that

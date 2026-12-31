@@ -1,6 +1,10 @@
 package restic
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/arkeep-io/arkeep/shared/s3provider"
+)
 
 // sftpRcloneEnvPrefix is the env prefix of the synthetic rclone remote the
 // server builds for SFTP destinations (server/internal/destutil, remote name
@@ -39,6 +43,31 @@ var allowedDestEnv = map[string]bool{
 	// The host key algorithms of the pinned host keys, so the server presents
 	// one of them (destutil.HostKeyAlgorithms).
 	sftpRcloneEnvPrefix + "HOST_KEY_ALGORITHMS": true,
+	// S3 options: consumed by buildCmd (s3Options, RESTIC_CACERT), never
+	// passed to restic as variables.
+	s3provider.EnvBucketLookup:  true,
+	s3provider.EnvStorageClass:  true,
+	s3provider.EnvListObjectsV1: true,
+	s3provider.EnvCACert:        true,
+}
+
+// s3OptionEnv lists the S3 option variables that s3Options turns into
+// "-o s3.*" flags.
+var s3OptionEnv = map[string]bool{
+	s3provider.EnvBucketLookup:  true,
+	s3provider.EnvStorageClass:  true,
+	s3provider.EnvListObjectsV1: true,
+}
+
+// destEnvValue returns the value of the destination variable name, compared
+// case-insensitively like filterDestEnv.
+func destEnvValue(env map[string]string, name string) (string, bool) {
+	for k, v := range env {
+		if strings.EqualFold(k, name) {
+			return v, true
+		}
+	}
+	return "", false
 }
 
 // filterDestEnv splits env into the allowed variables and the names of the
