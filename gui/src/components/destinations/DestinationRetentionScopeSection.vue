@@ -43,7 +43,7 @@ import {
 import { AlertTriangle, Eye, Loader2 } from '@lucide/vue'
 import { api, apiErrorMessage } from '@/services/api'
 import type { ApiResponse, Destination, RetentionGroupBy, RetentionPreview, RetentionScopeRequest } from '@/types'
-import { formatDate } from '@/lib/jobUtils'
+import { formatDateTime } from '@/lib/format'
 import {
     buildEnableRequest,
     buildPreviewRequest,
@@ -289,7 +289,7 @@ function selectGroupBy(value: unknown) {
                         <TableBody>
                             <TableRow v-for="s in listedSnapshots" :key="s.id" data-testid="retention-scope-snapshot">
                                 <TableCell class="font-mono text-xs">{{ shortId(s.id) }}</TableCell>
-                                <TableCell class="text-xs">{{ formatDate(s.time) }}</TableCell>
+                                <TableCell class="text-xs">{{ formatDateTime(s.time) }}</TableCell>
                                 <TableCell class="font-mono text-xs">{{ s.hostname }}</TableCell>
                                 <TableCell class="font-mono text-xs">{{ list(s.paths) }}</TableCell>
                                 <TableCell class="font-mono text-xs">{{ list(s.tags) }}</TableCell>

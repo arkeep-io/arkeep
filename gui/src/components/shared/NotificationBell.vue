@@ -13,6 +13,7 @@ import { useAuthStore } from '@/stores/auth'
 import { useWebSocket } from '@/services/websocket'
 import type { WSNotificationPayload } from '@/types'
 import { useI18n } from 'vue-i18n'
+import TimeAgo from '@/components/shared/TimeAgo.vue'
 
 const notifStore = useNotificationStore()
 const auth = useAuthStore()
@@ -49,15 +50,6 @@ function typeIconClass(type: string): string {
     return 'text-muted-foreground'
 }
 
-function formatRelative(dateStr: string): string {
-    const diffMs = Date.now() - new Date(dateStr).getTime()
-    const minutes = Math.floor(diffMs / 60_000)
-    if (minutes < 1) return t('notifications.justNow')
-    if (minutes < 60) return t('notifications.minutesAgo', { n: minutes })
-    const hours = Math.floor(minutes / 60)
-    if (hours < 24) return t('notifications.hoursAgo', { n: hours })
-    return t('notifications.daysAgo', { n: Math.floor(hours / 24) })
-}
 </script>
 
 <template>
@@ -126,7 +118,7 @@ function formatRelative(dateStr: string): string {
                         </p>
                         <p class="text-xs text-muted-foreground mt-0.5 line-clamp-2">{{ n.body }}</p>
                         <p class="text-[10px] text-muted-foreground/60 mt-1">
-                            {{ formatRelative(n.created_at) }}
+                            <TimeAgo :value="n.created_at" />
                         </p>
                     </div>
 

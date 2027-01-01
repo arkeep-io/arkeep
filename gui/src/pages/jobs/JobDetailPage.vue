@@ -31,7 +31,8 @@ import { api, apiErrorMessage } from '@/services/api'
 import { useWebSocket } from '@/services/websocket'
 import { useAuthStore } from '@/stores/auth'
 import type { ApiResponse, Job, JobLog, JobStatus, JobStatusPayload, JobLogPayload, ResticProgressEvent, CheckProgressEvent, RepairParams } from '@/types'
-import { jobBadge, formatDate, formatBytes, progressPercent, checkPhaseLabel, checkPercent } from '@/lib/jobUtils'
+import { jobBadge, progressPercent, checkPhaseLabel, checkPercent } from '@/lib/jobUtils'
+import { formatBytes, formatDateTime, formatTime } from '@/lib/format'
 import StatusBadge from '@/components/shared/StatusBadge.vue'
 import StatusDot from '@/components/shared/StatusDot.vue'
 import LiveDuration from '@/components/shared/LiveDuration.vue'
@@ -45,7 +46,7 @@ import { checkParamsLabel } from '@/lib/check'
 const route = useRoute()
 const router = useRouter()
 const authStore = useAuthStore()
-const { t, locale } = useI18n()
+const { t } = useI18n()
 const jobId = route.params.id as string
 
 // ---------------------------------------------------------------------------
@@ -67,8 +68,7 @@ const TERMINAL: JobStatus[] = ['succeeded', 'failed', 'cancelled', 'interrupted'
 const terminalSeen = ref(false)
 
 // ---------------------------------------------------------------------------
-// Helpers — jobBadge/formatDate/formatBytes imported from @/lib/jobUtils;
-//            durations use LiveDuration
+// Helpers: dates and sizes come from @/lib/format, durations use LiveDuration
 // ---------------------------------------------------------------------------
 
 // logLevelVariant maps a log level to a Badge variant for visual distinction.
@@ -79,11 +79,6 @@ function logLevelVariant(level: string): 'secondary' | 'failing' | 'warning' {
         case 'info':
         default: return 'secondary'
     }
-}
-
-// formatTime returns just the time portion of an ISO timestamp for log lines.
-function formatTime(iso: string): string {
-    return new Date(iso).toLocaleTimeString(locale.value, { timeStyle: 'medium' })
 }
 
 // isRunning is true while the job has not yet reached a terminal state.
@@ -357,8 +352,8 @@ useLiveRefresh((c) => c.type === 'jobs' && (c.id === jobId || c.id === ''), () =
 
         <!-- Started / Finished timestamps (full width, subtle) -->
         <div v-if="!loading && job" class="flex items-center gap-6 text-sm text-muted-foreground -mt-2">
-            <span>{{ t('jobDetail.started') }} <span class="text-foreground">{{ formatDate(job.started_at) }}</span></span>
-            <span>{{ t('jobDetail.finished') }} <span class="text-foreground">{{ formatDate(job.ended_at) }}</span></span>
+            <span>{{ t('jobDetail.started') }} <span class="text-foreground">{{ formatDateTime(job.started_at) }}</span></span>
+            <span>{{ t('jobDetail.finished') }} <span class="text-foreground">{{ formatDateTime(job.ended_at) }}</span></span>
         </div>
 
         <!-- Error message (only for failed jobs) -->
@@ -563,7 +558,7 @@ useLiveRefresh((c) => c.type === 'jobs' && (c.id === jobId || c.id === ''), () =
                     class="border rounded-md bg-muted/30 font-mono text-xs overflow-y-auto max-h-[50vh] min-h-32 p-3 flex flex-col gap-1">
                     <div v-for="log in logs" :key="log.id" class="flex items-start gap-2">
                         <span class="text-muted-foreground shrink-0 pt-px">
-                            {{ formatTime(log.timestamp) }}
+                            {{ formatTime(log.timestamp, { seconds: true }) }}
                         </span>
                         <Badge :variant="logLevelVariant(log.level)" class="text-[10px] px-1 py-0 h-4 shrink-0">
                             {{ log.level.toUpperCase() }}

@@ -8,7 +8,7 @@ import {
     SheetHeader,
     SheetTitle,
 } from '@/components/ui/sheet'
-import { formatBytes, formatDate, formatDuration } from '@/lib/jobUtils'
+import { formatBytes, formatCount, formatDateTime, formatElapsed } from '@/lib/format'
 import type { Snapshot } from '@/types'
 
 // ---------------------------------------------------------------------------
@@ -20,7 +20,7 @@ const props = defineProps<{
     snapshot: Snapshot | null
 }>()
 
-const { t, locale } = useI18n()
+const { t } = useI18n()
 
 const emit = defineEmits<{
     'update:open': [value: boolean]
@@ -41,10 +41,6 @@ interface Section {
     rows: Row[]
 }
 
-function count(n: number): string {
-    return n.toLocaleString(locale.value)
-}
-
 // sections lists what is known about the snapshot. The backup and file
 // figures come from the restic summary, so they are left out when it is
 // unknown; what the snapshot added after compression is always recorded.
@@ -58,15 +54,15 @@ const sections = computed<Section[]>(() => {
             { label: t('snapshotDetails.rows.snapshotId'), value: s.restic_snapshot_id, mono: true },
             { label: t('snapshotDetails.rows.policy'), value: s.policy_name || '—' },
             { label: t('snapshotDetails.rows.destination'), value: s.destination_name || '—' },
-            { label: t('snapshotDetails.rows.created'), value: formatDate(s.created_at) },
+            { label: t('snapshotDetails.rows.created'), value: formatDateTime(s.created_at) },
         ],
     }]
     if (sum) {
         out.push({
             title: t('snapshotDetails.sections.backup'),
             rows: [
-                { label: t('snapshotDetails.rows.started'), value: formatDate(sum.backup_start) },
-                { label: t('snapshotDetails.rows.duration'), value: formatDuration(sum.backup_start, sum.backup_end) },
+                { label: t('snapshotDetails.rows.started'), value: formatDateTime(sum.backup_start) },
+                { label: t('snapshotDetails.rows.duration'), value: formatElapsed(sum.backup_start, sum.backup_end) },
             ],
         })
     }
@@ -84,10 +80,10 @@ const sections = computed<Section[]>(() => {
         out.push({
             title: t('snapshotDetails.sections.files'),
             rows: [
-                { label: t('snapshotDetails.rows.processed'), value: count(sum.total_files_processed) },
-                { label: t('snapshotDetails.rows.new'), value: count(sum.files_new) },
-                { label: t('snapshotDetails.rows.changed'), value: count(sum.files_changed) },
-                { label: t('snapshotDetails.rows.unmodified'), value: count(sum.files_unmodified) },
+                { label: t('snapshotDetails.rows.processed'), value: formatCount(sum.total_files_processed) },
+                { label: t('snapshotDetails.rows.new'), value: formatCount(sum.files_new) },
+                { label: t('snapshotDetails.rows.changed'), value: formatCount(sum.files_changed) },
+                { label: t('snapshotDetails.rows.unmodified'), value: formatCount(sum.files_unmodified) },
             ],
         })
     }

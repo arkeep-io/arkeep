@@ -26,6 +26,7 @@ import { requestOrder } from '@/lib/requestOrder'
 import { api, apiErrorMessage } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
 import type { ApiResponse, User } from '@/types'
+import TimeAgo from '@/components/shared/TimeAgo.vue'
 
 // ---------------------------------------------------------------------------
 // Types
@@ -38,7 +39,7 @@ interface UserListResponse { items: User[]; total: number }
 // ---------------------------------------------------------------------------
 
 const users = ref<User[]>([])
-const { t, locale } = useI18n()
+const { t } = useI18n()
 const total = ref(0)
 const loading = ref(true)
 const error = ref<string | null>(null)
@@ -105,11 +106,6 @@ function roleVariant(role: string): 'default' | 'secondary' {
 
 function roleLabel(role: string): string {
     return role === 'admin' ? t('users.roles.admin') : t('users.roles.user')
-}
-
-function formatDate(iso: string | null): string {
-    if (!iso) return '—'
-    return new Date(iso).toLocaleString(locale.value, { dateStyle: 'medium', timeStyle: 'short' })
 }
 
 // ---------------------------------------------------------------------------
@@ -316,7 +312,7 @@ async function confirmReset() {
                                 </Badge>
                             </TableCell>
                             <TableCell class="text-sm text-muted-foreground">
-                                {{ formatDate(u.last_login_at) }}
+                                <TimeAgo :value="u.last_login_at" />
                             </TableCell>
                             <TableCell @click.stop>
                                 <DropdownMenu>

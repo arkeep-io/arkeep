@@ -42,7 +42,8 @@ import RefreshButton from '@/components/shared/RefreshButton.vue'
 import { useLiveRefresh, type FetchOptions } from '@/composables/useLiveRefresh'
 import { api, apiErrorMessage } from '@/services/api'
 import type { Destination, Job, ApiResponse, SyncDestinationResponse } from '@/types'
-import { jobBadge, jobTypeLabel, formatDate, formatBytes, formatDuration } from '@/lib/jobUtils'
+import { jobBadge, jobTypeLabel } from '@/lib/jobUtils'
+import { formatBytes, formatDateTime, formatElapsed } from '@/lib/format'
 import { checkParamsLabel } from '@/lib/check'
 import StatusBadge from '@/components/shared/StatusBadge.vue'
 import { checkStatus } from '@/lib/status'
@@ -56,6 +57,7 @@ import EnabledBadge from '@/components/shared/EnabledBadge.vue'
 import MaintenanceBadge from '@/components/destinations/MaintenanceBadge.vue'
 import DestinationRetentionScopeSection from '@/components/destinations/DestinationRetentionScopeSection.vue'
 import { describeScope } from '@/lib/retentionScope'
+import TimeAgo from '@/components/shared/TimeAgo.vue'
 
 defineOptions({ inheritAttrs: false })
 
@@ -312,7 +314,7 @@ useLiveRefresh((c) => c.type === 'jobs' || (c.type === 'destinations' && (c.id =
                                 · {{ t('destinationDetail.usedBy', destination.policy_count, { named: { n: destination.policy_count } }) }}
                             </span>
                             <span v-if="destination.locks.length">
-                                · {{ t('destinationDetail.inUseSince', { since: formatDate(destination.locks[0].since) }) }}
+                                · {{ t('destinationDetail.inUseSince', { since: formatDateTime(destination.locks[0].since) }) }}
                                 <template v-for="(lock, i) in destination.locks" :key="lock.job_id">
                                     <template v-if="i > 0">{{ t('common.listSeparator') }}</template>
                                     <RouterLink :to="{ name: 'job-detail', params: { id: lock.job_id } }"
@@ -394,7 +396,7 @@ useLiveRefresh((c) => c.type === 'jobs' || (c.type === 'destinations' && (c.id =
             </div>
             <div class="p-4 border rounded-md">
                 <p class="text-xs text-muted-foreground uppercase tracking-wide mb-1">{{ t('destinationDetail.created') }}</p>
-                <p class="text-sm font-medium">{{ formatDate(destination.created_at) }}</p>
+                <p class="text-sm font-medium">{{ formatDateTime(destination.created_at) }}</p>
             </div>
         </div>
 
@@ -520,7 +522,7 @@ useLiveRefresh((c) => c.type === 'jobs' || (c.type === 'destinations' && (c.id =
                 <template v-if="destination.last_check_status">
                     <StatusBadge :status="checkStatus(destination.last_check_status)"
                         :label="destination.last_check_status === 'succeeded' ? t('destinationDetail.passed') : t('destinationDetail.failed')" />
-                    <span class="text-muted-foreground">{{ formatDate(destination.last_check_at) }}</span>
+                    <span class="text-muted-foreground"><TimeAgo :value="destination.last_check_at" /></span>
                     <RouterLink v-if="destination.last_check_job_id"
                         :to="{ name: 'job-detail', params: { id: destination.last_check_job_id } }"
                         class="text-xs underline underline-offset-4 text-muted-foreground hover:text-foreground">
@@ -536,7 +538,7 @@ useLiveRefresh((c) => c.type === 'jobs' || (c.type === 'destinations' && (c.id =
                 class="flex items-center gap-2 text-sm" data-testid="full-coverage">
                 <span class="text-xs text-muted-foreground">{{ t('destinationDetail.fullCoverage') }}</span>
                 <span :class="destination.last_full_coverage_at ? '' : 'text-muted-foreground'">
-                    {{ destination.last_full_coverage_at ? formatDate(destination.last_full_coverage_at) : t('destinationDetail.fullCoverageNever') }}
+                    <TimeAgo :value="destination.last_full_coverage_at" :fallback="t('destinationDetail.fullCoverageNever')" />
                 </span>
             </div>
 
@@ -545,8 +547,8 @@ useLiveRefresh((c) => c.type === 'jobs' || (c.type === 'destinations' && (c.id =
                 <ul class="flex flex-col gap-1.5 text-sm">
                     <li v-for="job in checkJobs" :key="job.id" class="flex flex-wrap items-center gap-x-3 gap-y-1">
                         <StatusBadge v-bind="jobBadge(job.status)" :title="job.error || undefined" />
-                        <span class="text-muted-foreground">{{ formatDate(job.started_at || job.created_at) }}</span>
-                        <span class="text-xs text-muted-foreground">{{ formatDuration(job.started_at, job.ended_at) }}</span>
+                        <span class="text-muted-foreground"><TimeAgo :value="job.started_at || job.created_at" /></span>
+                        <span class="text-xs text-muted-foreground">{{ formatElapsed(job.started_at, job.ended_at) }}</span>
                         <span v-if="checkParamsLabel(job)" class="text-xs text-muted-foreground">{{ checkParamsLabel(job) }}</span>
                         <RouterLink :to="{ name: 'job-detail', params: { id: job.id } }"
                             class="text-xs underline underline-offset-4 text-muted-foreground hover:text-foreground">
@@ -622,10 +624,10 @@ useLiveRefresh((c) => c.type === 'jobs' || (c.type === 'destinations' && (c.id =
                                     <StatusBadge v-bind="jobBadge(job.status)" />
                                 </TableCell>
                                 <TableCell class="text-sm text-muted-foreground">
-                                    {{ formatDate(job.started_at) }}
+                                    <TimeAgo :value="job.started_at" />
                                 </TableCell>
                                 <TableCell class="text-sm text-muted-foreground">
-                                    {{ formatDate(job.ended_at) }}
+                                    <TimeAgo :value="job.ended_at" />
                                 </TableCell>
                             </TableRow>
                         </template>
