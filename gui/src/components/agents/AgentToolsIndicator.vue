@@ -27,7 +27,7 @@ const label = computed(() => t('agentTools.embedded', { tools: tools.value.map((
     <HoverCard v-if="tools.length" :open-delay="100">
         <HoverCardTrigger as-child>
             <button type="button" :aria-label="label" data-testid="agent-tools-indicator"
-                class="inline-flex text-primary cursor-pointer outline-none">
+                class="inline-flex text-primary-text cursor-pointer outline-none">
                 <Package class="size-4 shrink-0" />
             </button>
         </HoverCardTrigger>
@@ -42,7 +42,7 @@ const label = computed(() => t('agentTools.embedded', { tools: tools.value.map((
                         <span class="text-muted-foreground">{{ tool.name }}</span>
                         <a :href="`https://github.com/${tool.repo}/releases/tag/v${tool.version}`" target="_blank"
                             rel="noopener noreferrer"
-                            class="inline-flex items-center gap-1.5 font-mono text-xs font-medium text-primary hover:underline">
+                            class="inline-flex items-center gap-1.5 font-mono text-xs font-medium text-primary-text hover:underline">
                             {{ tool.version }}
                             <ExternalLink class="size-3" />
                         </a>

@@ -38,7 +38,7 @@ const { t } = useI18n()
 
         <!-- Content -->
         <div class="relative z-10 flex flex-col items-center gap-6 text-center">
-            <p class="text-9xl font-medium uppercase tracking-widest text-primary">404</p>
+            <p class="text-9xl font-medium uppercase tracking-widest text-primary-text">404</p>
             <div class="flex flex-col gap-2">
                 <h1 class="text-4xl font-bold tracking-tight">{{ t('errors.pageNotFoundTitle') }}</h1>
                 <p class="text-lg text-muted-foreground max-w-xs text-balance">

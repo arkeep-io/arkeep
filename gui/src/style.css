@@ -135,9 +135,14 @@
   --card-foreground: oklch(0.1800 0.0150 50.0000);
   --popover: oklch(1.0000 0 0);
   --popover-foreground: oklch(0.1800 0.0150 50.0000);
-  /* PRIMARY — unchanged */
-  --primary: oklch(0.6871 0.1896 43.0679);
+  /*
+   * PRIMARY: the brand orange, darkened from L 0.687 to 0.58 so white button
+   * text reaches 4.6:1 (WCAG AA for 14 px text; it was 3.0:1).
+   */
+  --primary: oklch(0.5800 0.1800 42.0000);
   --primary-foreground: oklch(1.0000 0 0);
+  /* Brand orange for text: links and the active navigation item (5.2:1 on --accent) */
+  --primary-text: oklch(0.5000 0.1600 42.0000);
   /* Warm light gray for secondary buttons/badges */
   --secondary: oklch(0.9200 0.0120 52.0000);
   --secondary-foreground: oklch(0.2200 0.0150 50.0000);
@@ -147,15 +152,17 @@
   --muted-foreground: oklch(0.5000 0.0120 50.0000);
   /* Warm tinted accent (hover states, active backgrounds) */
   --accent: oklch(0.9300 0.0300 48.0000);
-  --accent-foreground: oklch(0.6871 0.1896 43.0679);
+  --accent-foreground: oklch(0.5000 0.1600 42.0000);
   /* Modern vivid red */
   --destructive: oklch(0.5800 0.2200 25.0000);
   --destructive-foreground: oklch(1.0000 0 0);
-  /* Warm subtle border */
-  --border: oklch(0.8700 0.0130 55.0000);
+  /* Warm subtle border, for cards and tables */
+  --border: oklch(0.8000 0.0130 55.0000);
   /* Warm input background */
   --input: oklch(0.9600 0.0070 55.0000);
-  --ring: oklch(0.6871 0.1896 43.0679);
+  /* Boundary of inputs, selects and switches: 3:1 on cards (WCAG 1.4.11) */
+  --input-border: oklch(0.6600 0.0130 55.0000);
+  --ring: oklch(0.5800 0.1800 42.0000);
   /* Chart palette: visually distinct, warm-first ordering */
   --chart-1: oklch(0.6871 0.1896 43.0679);  /* orange — primary */
   --chart-2: oklch(0.6600 0.1400 185.0000); /* teal */
@@ -191,12 +198,12 @@
   /* Sidebar slightly warmer/darker than background */
   --sidebar: oklch(0.9650 0.0090 55.0000);
   --sidebar-foreground: oklch(0.1800 0.0150 50.0000);
-  --sidebar-primary: oklch(0.6871 0.1896 43.0679);
+  --sidebar-primary: oklch(0.5800 0.1800 42.0000);
   --sidebar-primary-foreground: oklch(1.0000 0 0);
   --sidebar-accent: oklch(0.9300 0.0300 48.0000);
-  --sidebar-accent-foreground: oklch(0.6871 0.1896 43.0679);
+  --sidebar-accent-foreground: oklch(0.5000 0.1600 42.0000);
   --sidebar-border: oklch(0.8600 0.0140 55.0000);
-  --sidebar-ring: oklch(0.6871 0.1896 43.0679);
+  --sidebar-ring: oklch(0.5800 0.1800 42.0000);
   --font-sans: Be Vietnam Pro, ui-sans-serif, sans-serif, system-ui;
   --font-serif: Domine, ui-serif, serif;
   --font-mono: JetBrains Mono, ui-monospace, monospace;
@@ -231,27 +238,31 @@
   /* Popover slightly lighter than background */
   --popover: oklch(0.1650 0.0110 50.0000);
   --popover-foreground: oklch(0.9300 0.0080 60.0000);
-  /* PRIMARY — unchanged */
-  --primary: oklch(0.6871 0.1896 43.0679);
+  /* PRIMARY: same darker brand orange as light mode, for 4.6:1 white text */
+  --primary: oklch(0.5800 0.1800 42.0000);
   --primary-foreground: oklch(1.0000 0 0);
+  /* Lighter brand orange for text on dark surfaces (7:1 or more on cards) */
+  --primary-text: oklch(0.7500 0.1600 45.0000);
   /* Dark warm gray for secondary buttons */
   --secondary: oklch(0.2600 0.0140 50.0000);
   --secondary-foreground: oklch(0.9000 0.0080 60.0000);
   /* Slightly darker muted surface */
   --muted: oklch(0.2200 0.0100 50.0000);
-  /* Medium warm gray — readable secondary text */
-  --muted-foreground: oklch(0.5800 0.0120 52.0000);
+  /* Medium warm gray, readable secondary text (5.5:1 on cards) */
+  --muted-foreground: oklch(0.6400 0.0120 52.0000);
   /* Warm dark accent for hover/active states */
   --accent: oklch(0.2300 0.0300 46.0000);
-  --accent-foreground: oklch(0.6871 0.1896 43.0679);
+  --accent-foreground: oklch(0.7500 0.1600 45.0000);
   /* Slightly brighter red for dark mode visibility */
   --destructive: oklch(0.6200 0.2200 25.0000);
   --destructive-foreground: oklch(1.0000 0 0);
   /* Warm subtle border */
-  --border: oklch(0.2800 0.0140 50.0000);
+  --border: oklch(0.3600 0.0140 50.0000);
   /* Warm dark input */
   --input: oklch(0.2500 0.0180 50.0000);
-  --ring: oklch(0.6871 0.1896 43.0679);
+  /* Boundary of inputs, selects and switches: 3:1 on cards */
+  --input-border: oklch(0.5000 0.0140 50.0000);
+  --ring: oklch(0.7500 0.1600 45.0000);
   /* Same chart palette — identical across modes for data consistency */
   --chart-1: oklch(0.6871 0.1896 43.0679);  /* orange — primary */
   --chart-2: oklch(0.6600 0.1400 185.0000); /* teal */
@@ -280,12 +291,12 @@
   /* Sidebar slightly darker/distinct from card */
   --sidebar: oklch(0.1700 0.0120 50.0000);
   --sidebar-foreground: oklch(0.9300 0.0080 60.0000);
-  --sidebar-primary: oklch(0.6871 0.1896 43.0679);
+  --sidebar-primary: oklch(0.5800 0.1800 42.0000);
   --sidebar-primary-foreground: oklch(1.0000 0 0);
   --sidebar-accent: oklch(0.2300 0.0300 46.0000);
-  --sidebar-accent-foreground: oklch(0.6871 0.1896 43.0679);
+  --sidebar-accent-foreground: oklch(0.7500 0.1600 45.0000);
   --sidebar-border: oklch(0.2500 0.0150 50.0000);
-  --sidebar-ring: oklch(0.6871 0.1896 43.0679);
+  --sidebar-ring: oklch(0.7500 0.1600 45.0000);
   --font-sans: Be Vietnam Pro, ui-sans-serif, sans-serif, system-ui;
   --font-serif: Domine, ui-serif, serif;
   --font-mono: JetBrains Mono, ui-monospace, monospace;
@@ -318,6 +329,7 @@
   --color-popover-foreground: var(--popover-foreground);
   --color-primary: var(--primary);
   --color-primary-foreground: var(--primary-foreground);
+  --color-primary-text: var(--primary-text);
   --color-secondary: var(--secondary);
   --color-secondary-foreground: var(--secondary-foreground);
   --color-muted: var(--muted);
@@ -328,6 +340,7 @@
   --color-destructive-foreground: var(--destructive-foreground);
   --color-border: var(--border);
   --color-input: var(--input);
+  --color-input-border: var(--input-border);
   --color-ring: var(--ring);
   --color-chart-1: var(--chart-1);
   --color-chart-2: var(--chart-2);
@@ -389,7 +402,8 @@
 
 @layer base {
   * {
-    @apply border-border outline-ring/50;
+    /* Full-strength focus outline: at 50% it was 1.8:1 on white */
+    @apply border-border outline-ring;
   }
   body {
     @apply bg-background text-foreground;

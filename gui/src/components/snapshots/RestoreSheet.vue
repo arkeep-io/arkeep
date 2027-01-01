@@ -425,7 +425,7 @@ function onOpenChange(value: boolean) {
                                 <FieldLabel for="restore-sftp-key">{{ t('restoreSheet.privateKey') }}</FieldLabel>
                                 <textarea id="restore-sftp-key" v-model="privateKey" rows="4" :disabled="isSubmitting"
                                     placeholder="-----BEGIN OPENSSH PRIVATE KEY-----"
-                                    class="border-input bg-background placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-ring/50 flex w-full rounded-md border px-3 py-2 text-sm shadow-xs transition-[color,box-shadow] focus-visible:ring-[3px] resize-none font-mono" />
+                                    class="border-input-border bg-background placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-ring flex w-full rounded-md border px-3 py-2 text-sm shadow-xs transition-[color,box-shadow] focus-visible:ring-[3px] resize-none font-mono" />
                                 <p class="text-xs text-muted-foreground mt-1">
                                     {{ t('restoreSheet.sftpCredHelp') }}
                                 </p>

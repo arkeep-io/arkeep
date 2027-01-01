@@ -68,7 +68,7 @@ function formatRelative(dateStr: string): string {
                 <!-- Unread badge -->
                 <span
                     v-if="notifStore.unreadCount > 0"
-                    class="absolute -top-0.5 -right-0.5 flex items-center justify-center min-w-4 h-4 px-1 text-[10px] font-bold leading-none rounded-full bg-destructive text-destructive-foreground">
+                    class="absolute -top-0.5 -right-0.5 flex items-center justify-center min-w-4 h-4 px-1 text-[10px] font-bold leading-none rounded-full bg-destructive text-destructive-foreground dark:text-background">
                     {{ notifStore.unreadCount > 99 ? '99+' : notifStore.unreadCount }}
                 </span>
             </Button>
