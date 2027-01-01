@@ -1,0 +1,212 @@
+# Arkeep
+
+> Arkeep is a self-hosted backup manager built on restic and rclone. One server holds the configuration and the history; a lightweight agent on each machine runs the backups, retention sweeps, integrity checks and restores the server assigns to it. Everything the web interface does goes through the JSON API described here, so a program or an AI agent can read and operate Arkeep with plain HTTP.
+
+This file is static: it describes the API of this Arkeep version and holds no data about this server. The machine-readable OpenAPI 3 description of the endpoints below is served at `/api/v1/openapi.json`. In the examples, `$ARKEEP` is the base URL of the server (for example `https://backup.example.com`), `$TOKEN` is an API token and `$SESSION` is a session access token.
+
+## Concepts
+
+- **Agent**: a machine running `arkeep-agent`. Agents are installed and enrolled on the machine itself (see the documentation); the API cannot create one, it lists them and their status (`online`, `offline`, `error`).
+- **Destination**: a restic repository location: `local` (a path on the agent's machine), `s3`, `sftp`, `rest` (restic REST server) or `rclone`. Retention (which snapshots to keep) and the integrity check are configured per destination and run by its maintenance agent (`retention_agent_id`).
+- **Policy**: what to back up (`sources`), on which agent (`agent_id`), when (`schedule`, a 5-field cron expression or a descriptor such as `@daily`), to which destinations, with which restic repository password (`repo_password`).
+- **Job**: one run of a policy (`type` `backup`) or of a destination task (`retention`, `check`, `repair`) or a restore (`restore`). Statuses: `pending`, `waiting` (queued behind another job on the same destination), `running`, `succeeded`, `failed`, `cancelled`, `interrupted`. `succeeded`, `failed`, `cancelled` and `interrupted` are final.
+- **Snapshot**: a restic snapshot recorded by a successful backup (or imported from an existing repository).
+
+## Authentication
+
+Every endpoint below `/api/v1` needs `Authorization: Bearer <credential>`, except login, setup and the static descriptions (`/llms.txt`, `/api/v1/openapi.json`).
+
+Two kinds of credential exist:
+
+1. **API token** (`ark_...`). A user creates it on their profile in the web interface (Profile > API tokens), or with `POST /api/v1/users/me/api-tokens` from a session. It is shown once. It has one scope, chosen at creation, and each scope includes the one before:
+   - `read`: `GET` requests, with the rights of the `user` role whatever its owner's role. Any other method answers 403 `api_token_read_only`, and admin-only `GET` routes (marked admin below) answer 403 `forbidden`.
+   - `operate`: also runs a policy, runs a destination's retention sweep or integrity check, syncs a destination and cancels a job. Any other change answers 403 `api_token_scope`.
+   - `write`: also every other change its owner's role allows, except what takes a session (403 `api_token_forbidden`): API tokens, users, the profile, two-factor, single sign-on and SMTP settings, and a destination's credentials (`credentials` or `maintenance_credentials` that are not blank, `remove_maintenance_credentials`). Everything else about a destination can be changed with a `write` token: leave the credentials out and the stored ones are kept.
+
+   Only an admin can create an `operate` or `write` token. Every change made with a token is in the audit log with the token's name.
+2. **Session access token**, from a password login of a local account. It carries the account's role, so an `admin` session can configure and operate everything. It lives 15 minutes (`expires_in`, in seconds); log in again when a request answers 401. Login is rate limited to 5 attempts per minute per client address. Accounts that sign in with single sign-on (OIDC) cannot log in this way.
+
+Which credential each task needs:
+
+| Task | Credential |
+|---|---|
+| Read agents, destinations, policies, jobs, job logs, snapshots, dashboard | any API token or session |
+| Run a policy, cancel a job, run retention or a check, sync a destination | an admin's `operate` or `write` token, or an admin session |
+| See which policies use a destination, browse a snapshot | an admin's `operate` or `write` token, or an admin session |
+| Create or change destinations (without credentials) and policies, preview or set the retention scope, restore, delete | an admin's `write` token, or an admin session |
+| Set a destination's credentials | admin session only |
+| Create or revoke API tokens | session only (a token cannot manage tokens) |
+
+Log in:
+
+```
+curl -s -X POST "$ARKEEP/api/v1/auth/login" -H 'Content-Type: application/json' \
+  -d '{"email":"admin@example.com","password":"..."}'
+```
+
+```json
+{"data":{"access_token":"eyJ...","expires_in":900}}
+```
+
+If the account uses two-factor authentication the answer is `{"data":{"two_factor_required":true,"challenge_token":"..."}}` instead: post `{"challenge_token":"...","code":"123456"}` to `POST /api/v1/auth/login/2fa` to get the access token. If it is `password_change_required`, a person must log in through the web interface first.
+
+Create an API token from a session (the `token` field is shown only in this answer). `scope` is `read` when left out:
+
+```
+curl -s -X POST "$ARKEEP/api/v1/users/me/api-tokens" -H "Authorization: Bearer $SESSION" \
+  -H 'Content-Type: application/json' -d '{"name":"ai-agent","scope":"operate","expires_in_days":30}'
+```
+
+```json
+{"data":{"id":"...","name":"ai-agent","hint":"ark_Ab3x","scope":"operate","expires_at":"2026-01-01T00:00:00Z","last_used_at":null,"created_at":"2025-12-02T10:00:00Z","token":"ark_..."}}
+```
+
+In the examples below `$TOKEN` is a credential that the table allows for the task: an API token of that scope, or a session access token.
+
+## Response and error format
+
+Successful answers wrap the payload in `data`. Lists are paginated with `?limit=` (default 20, at most 100) and `?offset=`, and answer `{"data":{"items":[...],"total":N}}`.
+
+Errors answer `{"error":{"message":"...","code":"..."}}` with the HTTP status: 400 `bad_request` (invalid body or field; the message says which), 401 `unauthorized` (missing, expired or revoked credential), 403 `forbidden` (role too low) or, for an API token, `api_token_read_only`, `api_token_scope` (scope too small) or `api_token_forbidden` (takes a session), 404 `not_found`, 409 `conflict` (the state does not allow it, for example a policy that is disabled or already queued) or `destination_in_use`, 422 `validation_error`, 500 `internal_error`, 503 `service_unavailable` (usually: the agent is not connected or did not answer in time). A 429 (rate limit) is plain text with a `Retry-After` header. Request bodies are strict JSON: an unknown field is refused with 400 (only the restore body ignores it).
+
+Times are RFC 3339, in UTC except the `mtime` of browsed files, which has the agent's offset. IDs are UUIDs. Several fields are JSON documents stored as strings (`config`, `credentials`, `maintenance_credentials`, `sources`, `exclude_patterns`, `exclude_if_present`): send them as a string that contains JSON, as in the examples.
+
+## Endpoints
+
+Reading (any API token or session):
+
+- `GET /api/v1/agents`: agents (`?search=`, `?status=online|offline|error`). Item: `id`, `name`, `hostname`, `os`, `arch`, `version`, `status`, `last_seen_at`.
+- `GET /api/v1/agents/{id}`: one agent.
+- `GET /api/v1/destinations`: destinations (`?search=`). Item: `id`, `name`, `type`, `config`, `enabled`, `repo_initialized_at`, `repo_size_bytes`, `retention_enabled`, `retention_last`, `retention_hourly`, `retention_daily`, `retention_weekly`, `retention_monthly`, `retention_yearly`, `retention_schedule`, `retention_agent_id`, `retention_scope` (`policies` or `repository`), `check_enabled`, `check_schedule`, `check_mode`, `last_check_at`, `last_check_status`, `retention_stale_since` and `check_stale_since` (set while the retention sweep or the check is overdue), `policy_count`, `locks`, `maintenance`. Credentials are never returned.
+- `GET /api/v1/destinations/{id}`: one destination.
+- `GET /api/v1/policies`: policies. Item: `id`, `name`, `agent_id`, `agent_name`, `schedule`, `enabled`, `sources`, `exclude_patterns`, `destinations`, `last_run_at`, `next_run_at`, `stale_since` (set while the policy is overdue: no good backup within its limit), `recent_jobs`. The repository password is never returned.
+- `GET /api/v1/policies/{id}`: one policy with its destinations.
+- `GET /api/v1/policies/{id}/jobs`: the policy's jobs, newest first.
+- `GET /api/v1/jobs`: jobs, newest first (`?policy_id=`, `?agent_id=`, `?destination_id=`, `?status=`, `?type=backup|restore|retention|check|repair`).
+- `GET /api/v1/jobs/{id}`: one job with its result per destination (`destinations[].status`, `snapshot_id`, `size_bytes`, `error`).
+- `GET /api/v1/jobs/{id}/logs`: the job's log lines, `{"data":[{"id":"...","level":"info","message":"...","timestamp":"..."}]}`.
+- `GET /api/v1/snapshots`: snapshots, newest first (`?policy_id=`, `?destination_id=`). Item: `id`, `policy_id`, `policy_name`, `destination_id`, `destination_name`, `agent_id`, `agent_name`, `job_id`, `restic_snapshot_id`, `size_bytes`, `hostname`, `created_at`, `summary`.
+- `GET /api/v1/snapshots/{id}`: one snapshot.
+- `GET /api/v1/dashboard`: fleet totals: `agents_total`, `agents_online`, `policies_total`, `policies_active`, `jobs_today_total`, `jobs_today_succeeded`, `jobs_today_failed`, `snapshots_total`, `snapshots_total_size`, `checks_enabled`, `checks_failed`, plus 7-day `job_activity` and `size_activity`.
+- `GET /api/v1/version`: the server version.
+
+Configuring and operating (admin; the table above says which token scope is enough):
+
+- `POST /api/v1/destinations`: create a destination.
+- `PATCH /api/v1/destinations/{id}`: change a destination; only the fields sent are changed.
+- `GET /api/v1/destinations/{id}/usage`: the policies that use a destination; answers `{"data":{"policies":[{"id":"...","name":"..."}]}}`.
+- `DELETE /api/v1/destinations/{id}`: delete a destination. Answers 409 `destination_in_use` with the policies that use it, unless `?force=true` (see the safety rules).
+- `POST /api/v1/destinations/{id}/retention-scope/preview`: what a retention sweep of the whole repository would remove with the destination's saved keep rules. A dry run: nothing is changed.
+- `PUT /api/v1/destinations/{id}/retention-scope`: set which snapshots the retention sweeps cover.
+- `POST /api/v1/destinations/{id}/trigger-retention`: run the retention sweep now; answers `{"data":{"job_id":"..."}}`.
+- `POST /api/v1/destinations/{id}/trigger-check`: run the integrity check now; answers `{"data":{"job_id":"..."}}`.
+- `POST /api/v1/destinations/{id}/sync`: re-read the snapshots in the repository.
+- `POST /api/v1/policies`: create a policy.
+- `PATCH /api/v1/policies/{id}`: change a policy; only the fields sent are changed (`{"enabled":false}` pauses it).
+- `DELETE /api/v1/policies/{id}`: delete a policy (its snapshots stay in the repository).
+- `POST /api/v1/policies/{id}/trigger`: run a backup now; answers `{"data":{"job_id":"..."}}`.
+- `POST /api/v1/jobs/{id}/cancel`: cancel a pending, waiting or running job.
+- `GET /api/v1/snapshots/{id}/browse`: list a directory of a snapshot (`?path=`, empty for the root); answers `{"data":{"entries":[{"path":"...","type":"file","size":12,"mtime":"..."}]}}`.
+- `POST /api/v1/snapshots/{id}/restore`: restore a snapshot or part of it; answers `{"data":{"job_id":"..."}}`.
+- `DELETE /api/v1/snapshots/{id}`: remove Arkeep's record of a snapshot. The data stays in the repository, and a sync of the destination lists it again.
+
+## Recipes
+
+### Add a destination
+
+A local repository on the agent's machine (the path is created by the first backup). For `s3`, `config` holds `bucket`, `endpoint` (and optionally `region`, `prefix`) and `credentials` holds `access_key` and `secret_key`; for `sftp`, `config` holds `host`, `user`, `path` (optionally `port`, `host_key`) and `credentials` holds `password` or `private_key`; for `rest`, `config` holds `url` and `credentials` may hold `user` and `password`; for `rclone`, `config` holds `remote` and `path` and there are no credentials.
+
+```
+curl -s -X POST "$ARKEEP/api/v1/destinations" -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"name":"local-backups","type":"local","config":"{\"path\":\"/var/backups/arkeep\"}","credentials":"",
+       "retention_enabled":true,"retention_daily":7,"retention_weekly":4,"retention_monthly":6,
+       "retention_schedule":"0 4 * * *","retention_agent_id":"<agent id>"}'
+```
+
+Answers 201 with the destination in `data` (keep `data.id`). Retention is optional: leave `retention_enabled` out (or `false`) to keep every snapshot. When it is on, at least one `retention_*` keep value must be above 0, and `retention_agent_id` names the agent that runs the sweep (a destination without one never sweeps). The integrity check is on by default (weekly, Sunday 03:00, 5% of the data); send `"check_enabled":false` to turn it off. Credentials take an admin session, not an API token.
+
+### Create a policy with a schedule, retention and excludes
+
+```
+curl -s -X POST "$ARKEEP/api/v1/policies" -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"name":"etc-nightly","agent_id":"<agent id>","schedule":"0 2 * * *",
+       "sources":"[{\"type\":\"directory\",\"path\":\"/etc\"}]",
+       "exclude_patterns":"[\"*.tmp\",\"/etc/ssl/private\"]",
+       "repo_password":"<at least 8 characters>",
+       "destinations":[{"destination_id":"<destination id>","priority":1}]}'
+```
+
+Answers 201 with the policy in `data`. `priority` orders the destinations, 1 first. `sources` is a JSON array of paths, or of objects `{"type":"directory","path":"..."}`, `{"type":"docker-volume","path":"<volume name>"}`. `repo_password` encrypts the restic repository: every policy that writes to the same destination must use the same password, and it cannot be read back, so store it safely. It cannot be changed later. More excludes: `exclude_caches` skips directories with a CACHEDIR.TAG, `exclude_if_present` (a JSON array as a string, entries `filename` or `filename:header`) skips directories that contain such a file, and `one_file_system` stays on the file system of each source. `limit_upload_kib` and `limit_download_kib` cap the transfer rate in KiB/s. Retention is not a policy field: it belongs to the destination (previous recipe) and applies to each policy's snapshots there separately.
+
+### Let retention cover the whole repository
+
+By default the sweeps only cover the snapshots of the policies attached to the destination (`retention_scope` `policies`). With `repository` they also cover the ones Arkeep did not make, imported or foreign. Save the keep rules on the destination first, then preview:
+
+```
+curl -s -X POST "$ARKEEP/api/v1/destinations/<destination id>/retention-scope/preview" -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' -d '{"group_by":"host,paths","hosts":[],"tags":[]}'
+```
+
+Answers `keep_count`, `remove_count`, `remove_policy_count` (how many of those an Arkeep policy made) and `groups` with the snapshots each would lose. `group_by` is `host,paths` or `host,paths,tags`; `hosts` and `tags` narrow the sweep, empty for all. Show the result to the person. To switch, `PUT /api/v1/destinations/<destination id>/retention-scope` with the same body plus `"scope":"repository"` and `"confirm":"<destination name>"`; `{"scope":"policies"}` switches back.
+
+### Trigger a backup and poll the job
+
+```
+curl -s -X POST "$ARKEEP/api/v1/policies/<policy id>/trigger" -H "Authorization: Bearer $TOKEN"
+```
+
+```json
+{"data":{"job_id":"0193..."}}
+```
+
+Then poll until the status is final (a `read` token is enough):
+
+```
+curl -s "$ARKEEP/api/v1/jobs/<job id>" -H "Authorization: Bearer $TOKEN"
+```
+
+```json
+{"data":{"id":"0193...","policy_id":"...","type":"backup","status":"succeeded","error":"","started_at":"...","ended_at":"...",
+ "destinations":[{"destination_id":"...","destination_name":"local-backups","status":"succeeded","snapshot_id":"103318a0...","size_bytes":1757,"error":""}]}}
+```
+
+Poll every few seconds; `GET /api/v1/jobs/<job id>/logs` explains a failure. `snapshot_id` is the restic snapshot ID (`restic_snapshot_id` in the snapshot list). A 409 on trigger means the policy is disabled or a run is already queued.
+
+### List snapshots
+
+```
+curl -s "$ARKEEP/api/v1/snapshots?policy_id=<policy id>&limit=10" -H "Authorization: Bearer $TOKEN"
+```
+
+### Restore a file
+
+Find the file with `GET /api/v1/snapshots/<snapshot id>/browse?path=/etc`, then:
+
+```
+curl -s -X POST "$ARKEEP/api/v1/snapshots/<snapshot id>/restore" -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"agent_id":"<agent id>","target_path":"/tmp/restore","include_paths":["/etc/hosts"]}'
+```
+
+Answers `{"data":{"job_id":"..."}}`; poll the job as above. The file is written below the target with its full original path (`/tmp/restore/etc/hosts`). Restoring into the original folder itself, or a folder above it, is refused with 400, since it would nest a copy there. `target_path` `"/"` restores in place and overwrites the current files: do that only when asked. The agent must be online (503 otherwise); restores are never queued.
+
+### Check health
+
+`GET /api/v1/dashboard` for the totals, `GET /api/v1/jobs?status=failed&limit=20` for recent failures, `GET /api/v1/agents?status=offline` for agents that stopped reporting, and `GET /api/v1/destinations` for `last_check_status` (`failed` means the last integrity check found a problem) and `retention_stale_since` and `check_stale_since`. `stale_since` on `GET /api/v1/policies` names the policies without a recent good backup.
+
+## Safety rules
+
+- Use the smallest token scope that does the job: `read` to look, `operate` to run and cancel, `write` only to change the configuration or restore. Ask for an admin session only to set credentials.
+- Retention deletes snapshots and cannot be undone. Before enabling it or lowering a keep value, list the destination's snapshots (`GET /api/v1/snapshots?destination_id=...`) and tell the person which ones the new rule would no longer keep. The API has a dry run for the repository scope only (`retention-scope/preview`): run it before switching to that scope, and switch only when asked.
+- Never delete a destination that is in use: remove it from the policies `GET /api/v1/destinations/{id}/usage` lists first, or ask. Never send `?force=true` unless the person asked for exactly that: those policies then stop backing up to it. The data in the repository is not deleted.
+- Never delete snapshots, policies or destinations, restore in place (`target_path` `"/"`), or change a repository password without an explicit request from the person.
+- Never print or store credentials, repository passwords or tokens in logs or replies.
+- A `409` or `503` is a state to report, not something to retry in a loop. Respect the login rate limit.
+
+## Optional
+
+- [OpenAPI description](/api/v1/openapi.json): request and response schemas of the endpoints above.
+- [Documentation](https://arkeep.io/docs/): installation, agents, destinations, policies.
+- [Source code](https://github.com/arkeep-io/arkeep): Apache-2.0.

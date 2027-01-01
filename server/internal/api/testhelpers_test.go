@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"go.uber.org/zap"
 	"gorm.io/gorm"
@@ -170,6 +171,8 @@ func newTestScheduler(t *testing.T, deps *testDeps, mgr *agentmanager.Manager) *
 // testEnv groups all shared test dependencies and the running HTTP server.
 type testEnv struct {
 	*httptest.Server
+	// router is the router the server runs, for tests that walk its routes.
+	router  *chi.Mux
 	deps    *testDeps
 	authSvc *auth.AuthService
 	sched   *scheduler.Scheduler
@@ -247,11 +250,13 @@ func newTestEnvWithBaseURL(t *testing.T, baseURL string) *testEnv {
 		DB:                    deps.sqlDB,
 	}
 
-	srv := httptest.NewServer(NewRouter(cfg))
+	router := NewRouter(cfg)
+	srv := httptest.NewServer(router)
 	t.Cleanup(srv.Close)
 
 	return &testEnv{
 		Server:    srv,
+		router:    router,
 		deps:      deps,
 		authSvc:   authSvc,
 		sched:     sched,

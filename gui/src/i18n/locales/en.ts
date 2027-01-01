@@ -73,6 +73,16 @@ const en = {
       copied: "Copied!",
       done: "Done",
     },
+    aiAgent: {
+      title: "Use with an AI agent",
+      description:
+        "An AI agent or a script can read and operate Arkeep through its API, with no plugin. Give it an API token and point it at the API description this server publishes:",
+      prompt:
+        "You are helping me run Arkeep, a self-hosted backup manager, at {url}. First read {llms} and follow it, including its safety rules. Authenticate with the API token I give you, sent as a Bearer token. Ask me before any change, and never delete anything or restore in place unless I ask for it explicitly.",
+      copy: "Copy prompt",
+      copied: "Copied!",
+      copyFailed: "Could not copy. Select the text and copy it by hand.",
+    },
     pickDate: "Pick a date",
     loadFailed: "Failed to load API tokens.",
     createFailed: "Failed to create the API token.",

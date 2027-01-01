@@ -73,6 +73,16 @@ const zhCN: MessageSchema = {
       copied: "已复制！",
       done: "完成",
     },
+    aiAgent: {
+      title: "与 AI 代理一起使用",
+      description:
+        "AI 代理或脚本无需任何插件即可通过 API 读取和操作 Arkeep。给它一个 API 令牌，并让它阅读本服务器发布的 API 说明：",
+      prompt:
+        "你正在帮我管理位于 {url} 的 Arkeep（一个自托管的备份管理器）。请先阅读 {llms} 并遵守其中的说明，包括安全规则。使用我提供的 API 令牌，以 Bearer 令牌的方式发送。任何更改前先问我；除非我明确要求，绝不删除任何东西，也不要原地恢复。",
+      copy: "复制提示词",
+      copied: "已复制！",
+      copyFailed: "无法复制。请选中文本后手动复制。",
+    },
     pickDate: "选择日期",
     loadFailed: "加载 API 令牌失败。",
     createFailed: "创建 API 令牌失败。",
