@@ -336,7 +336,7 @@ function selectAction(value: unknown) {
                 <FieldLabel for="repair-pack-ids">{{ t('repair.packIds') }}</FieldLabel>
                 <textarea id="repair-pack-ids" v-model="packIds" rows="3" data-testid="repair-pack-ids"
                     :placeholder="t('repair.packIdsPlaceholder')"
-                    class="border-input bg-background placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-ring/50 flex w-full rounded-md border px-3 py-2 text-sm shadow-xs transition-[color,box-shadow] focus-visible:ring-[3px] resize-none font-mono"
+                    class="border-input-border bg-background placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-ring flex w-full rounded-md border px-3 py-2 text-sm shadow-xs transition-[color,box-shadow] focus-visible:ring-[3px] resize-none font-mono"
                     :class="packIdsError ? 'border-destructive focus-visible:ring-destructive/30' : ''" />
                 <FieldError v-if="packIdsError">{{ packIdsError }}</FieldError>
             </Field>
@@ -348,7 +348,7 @@ function selectAction(value: unknown) {
                     {{ info?.previewFirst ? t('repair.runPreview') : t('repair.run') }}
                 </Button>
                 <Button v-if="info?.previewFirst" size="sm" data-testid="repair-apply"
-                    :class="needsName ? 'bg-destructive text-destructive-foreground hover:bg-destructive/90' : ''"
+                    :variant="needsName ? 'destructive' : 'default'"
                     :disabled="!!blocked || submitting || !previewed" @click="openConfirm()">
                     <Wrench class="w-4 h-4 mr-1.5" />
                     {{ t('repair.applyEllipsis') }}
@@ -398,7 +398,7 @@ function selectAction(value: unknown) {
             <AlertDialogFooter>
                 <AlertDialogCancel>{{ t('common.cancel') }}</AlertDialogCancel>
                 <Button data-testid="repair-confirm"
-                    :class="needsName ? 'bg-destructive text-destructive-foreground hover:bg-destructive/90' : ''"
+                    :variant="needsName ? 'destructive' : 'default'"
                     :disabled="submitting" @click="confirmApply()">
                     {{ t('repair.apply') }}
                 </Button>

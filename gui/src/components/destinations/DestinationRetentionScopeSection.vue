@@ -238,7 +238,7 @@ function selectGroupBy(value: unknown) {
                     {{ t('retentionScope.runPreview') }}
                 </Button>
                 <Button size="sm" data-testid="retention-scope-enable"
-                    class="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+                    variant="destructive"
                     :disabled="!!blocked || saving || !previewed || unchanged" @click="openConfirm()">
                     {{ repositoryScope ? t('retentionScope.saveEllipsis') : t('retentionScope.enableEllipsis') }}
                 </Button>
@@ -330,7 +330,7 @@ function selectGroupBy(value: unknown) {
             <AlertDialogFooter>
                 <AlertDialogCancel>{{ t('common.cancel') }}</AlertDialogCancel>
                 <Button data-testid="retention-scope-confirm"
-                    class="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+                    variant="destructive"
                     :disabled="saving" @click="enable()">
                     {{ t('retentionScope.confirm.apply') }}
                 </Button>

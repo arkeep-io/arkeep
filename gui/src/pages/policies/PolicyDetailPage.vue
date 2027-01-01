@@ -22,7 +22,7 @@ import {
     AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 import { Alert, AlertDescription } from '@/components/ui/alert'
-import { Button } from '@/components/ui/button'
+import { Button, buttonVariants } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import {
     ArrowLeft,
@@ -450,7 +450,7 @@ useLiveRefresh((c) => c.type === 'policies' && (c.id === policyId || c.id === ''
             </AlertDialogHeader>
             <AlertDialogFooter>
                 <AlertDialogCancel :disabled="deleteLoading">{{ t('common.cancel') }}</AlertDialogCancel>
-                <AlertDialogAction class="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+                <AlertDialogAction :class="buttonVariants({ variant: 'destructive' })"
                     :disabled="deleteLoading" @click="confirmDelete">
                     {{ deleteLoading ? t('policies.deleting') : t('common.delete') }}
                 </AlertDialogAction>

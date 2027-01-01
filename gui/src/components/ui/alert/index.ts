@@ -12,7 +12,7 @@ export const alertVariants = cva(
       variant: {
         default: "bg-card text-card-foreground",
         destructive:
-          "text-destructive bg-card [&>svg]:text-current *:data-[slot=alert-description]:text-destructive/90",
+          "text-destructive bg-card [&>svg]:text-current *:data-[slot=alert-description]:text-destructive",
         // Status tones (src/lib/status.ts) for confirmations and cautions.
         success:
           "border-status-healthy/30 bg-status-healthy-soft text-status-healthy *:data-[slot=alert-description]:text-status-healthy",

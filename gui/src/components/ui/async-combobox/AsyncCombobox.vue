@@ -148,7 +148,7 @@ const triggerLabel = computed(() => props.modelValue ? (displayLabel.value || pr
       :aria-expanded="open"
       :aria-haspopup="true"
       :class="cn(
-        'border-input focus-visible:border-ring focus-visible:ring-ring/50 dark:bg-input/30 dark:hover:bg-input/50',
+        'border-input-border focus-visible:border-ring focus-visible:ring-ring dark:bg-input/30 dark:hover:bg-input/50',
         'flex w-full items-center justify-between gap-2 rounded-md border bg-transparent px-3 py-2 text-sm',
         'shadow-xs transition-[color,box-shadow] outline-none focus-visible:ring-[3px]',
         'disabled:cursor-not-allowed disabled:opacity-50 h-9',

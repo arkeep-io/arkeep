@@ -947,7 +947,7 @@ function onOpenChange(value: boolean) {
                             </FieldLabel>
                             <textarea id="sftp-key" v-model="sftpPrivateKey" rows="4"
                                 placeholder="-----BEGIN OPENSSH PRIVATE KEY-----"
-                                class="border-input bg-background placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-ring/50 flex w-full rounded-md border px-3 py-2 text-sm shadow-xs transition-[color,box-shadow] focus-visible:ring-[3px] resize-none font-mono" />
+                                class="border-input-border bg-background placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-ring flex w-full rounded-md border px-3 py-2 text-sm shadow-xs transition-[color,box-shadow] focus-visible:ring-[3px] resize-none font-mono" />
                         </Field>
 
                         <Separator />
@@ -957,7 +957,7 @@ function onOpenChange(value: boolean) {
                             </FieldLabel>
                             <textarea id="sftp-host-key" v-model="sftpHostKey" rows="3"
                                 placeholder="backup.example.com ssh-ed25519 AAAA…"
-                                class="border-input bg-background placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-ring/50 flex w-full rounded-md border px-3 py-2 text-sm shadow-xs transition-[color,box-shadow] focus-visible:ring-[3px] resize-none font-mono"
+                                class="border-input-border bg-background placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-ring flex w-full rounded-md border px-3 py-2 text-sm shadow-xs transition-[color,box-shadow] focus-visible:ring-[3px] resize-none font-mono"
                                 :class="sftpHostKeyError ? 'border-destructive focus-visible:ring-destructive/30' : ''" />
                             <FieldError v-if="sftpHostKeyError">{{ sftpHostKeyError }}</FieldError>
                             <p class="text-muted-foreground text-xs">
