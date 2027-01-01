@@ -189,6 +189,10 @@ func NewRouter(cfg RouterConfig) *chi.Mux {
 	// with identity providers does not carry the /api/v1 prefix.
 	r.Get("/auth/oidc/callback", authHandler.OIDCCallback)
 
+	// The API description for programs and AI agents (llms.txt convention),
+	// at the root where agents look for it. Static and public.
+	r.Get("/llms.txt", serveLLMsTxt)
+
 	r.Route("/api/v1", func(r chi.Router) {
 		r.Use(NoStore)
 
@@ -232,6 +236,9 @@ func NewRouter(cfg RouterConfig) *chi.Mux {
 			r.With(RateLimit(loginLimiter)).Post("/auth/password-reset/confirm", passwordResetHandler.Confirm)
 
 			r.Get("/setup/status", setupHandler.GetStatus)
+
+			// The OpenAPI document of the endpoints /llms.txt describes.
+			r.Get("/openapi.json", serveOpenAPISpec)
 			r.With(RateLimit(NewRateLimiter(5, time.Minute))).Post("/setup/complete", setupHandler.Complete)
 
 			r.Post("/agents/enroll", enrollHandler.Enroll)
