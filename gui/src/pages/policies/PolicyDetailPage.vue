@@ -46,6 +46,7 @@ import type { Policy, Job, ApiResponse } from '@/types'
 import PolicySheet from '@/components/policies/PolicySheet.vue'
 import { scheduleLabel } from '@/lib/cron'
 import EnabledBadge from '@/components/shared/EnabledBadge.vue'
+import TimeAgo from '@/components/shared/TimeAgo.vue'
 
 defineOptions({ inheritAttrs: false })
 
@@ -56,7 +57,7 @@ defineOptions({ inheritAttrs: false })
 const route = useRoute()
 const router = useRouter()
 const authStore = useAuthStore()
-const { t, locale } = useI18n()
+const { t } = useI18n()
 const policyId = route.params.id as string
 
 // ---------------------------------------------------------------------------
@@ -187,11 +188,6 @@ const parsedSources = computed(() => {
     }
 })
 
-function formatDate(date: string | null | undefined): string {
-    if (!date) return '—'
-    return new Date(date).toLocaleString(locale.value)
-}
-
 // ---------------------------------------------------------------------------
 // Lifecycle
 // ---------------------------------------------------------------------------
@@ -284,15 +280,15 @@ useLiveRefresh((c) => c.type === 'policies' && (c.id === policyId || c.id === ''
             </div>
             <div class="p-4 border rounded-md">
                 <p class="text-xs text-muted-foreground uppercase tracking-wide mb-1">{{ t('policyDetail.lastRun') }}</p>
-                <p class="text-sm font-medium">{{ formatDate(policy.last_run_at) }}</p>
+                <p class="text-sm font-medium"><TimeAgo :value="policy.last_run_at" mode="absolute" /></p>
             </div>
             <div class="p-4 border rounded-md">
                 <p class="text-xs text-muted-foreground uppercase tracking-wide mb-1">{{ t('policyDetail.nextRun') }}</p>
-                <p class="text-sm font-medium">{{ formatDate(policy.next_run_at) }}</p>
+                <p class="text-sm font-medium"><TimeAgo :value="policy.next_run_at" mode="absolute" /></p>
             </div>
             <div class="p-4 border rounded-md">
                 <p class="text-xs text-muted-foreground uppercase tracking-wide mb-1">{{ t('policyDetail.created') }}</p>
-                <p class="text-sm font-medium">{{ formatDate(policy.created_at) }}</p>
+                <p class="text-sm font-medium"><TimeAgo :value="policy.created_at" mode="absolute" /></p>
             </div>
         </div>
 
@@ -411,10 +407,10 @@ useLiveRefresh((c) => c.type === 'policies' && (c.id === policyId || c.id === ''
                                     <StatusBadge v-bind="jobBadge(job.status)" />
                                 </TableCell>
                                 <TableCell class="text-sm text-muted-foreground">
-                                    {{ formatDate(job.started_at) }}
+                                    <TimeAgo :value="job.started_at" />
                                 </TableCell>
                                 <TableCell class="text-sm text-muted-foreground">
-                                    {{ formatDate(job.ended_at) }}
+                                    <TimeAgo :value="job.ended_at" />
                                 </TableCell>
                             </TableRow>
                         </template>

@@ -2,7 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ChevronRight, ChevronDown, Download, Folder, FolderOpen, File, Loader2 } from '@lucide/vue'
-import { formatBytes } from '@/lib/jobUtils'
+import { formatBytes } from '@/lib/format'
 import type { SnapshotFileEntry } from '@/types'
 import { apiErrorMessage } from '@/services/api'
 

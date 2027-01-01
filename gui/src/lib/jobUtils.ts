@@ -57,40 +57,6 @@ export function statusIcon(status: string): Component {
     }
 }
 
-// ── Date / duration formatters ────────────────────────────────────────────────
-
-/** Locale-formatted date+time string, or "—" if null. */
-export function formatDate(iso: string | null | undefined): string {
-    if (!iso) return '—'
-    return new Date(iso).toLocaleString(i18n.global.locale.value, {
-        dateStyle: 'medium',
-        timeStyle: 'short',
-    })
-}
-
-/**
- * Human-readable elapsed time between two ISO timestamps.
- * If finishedAt is absent (job still running), calculates from startedAt to
- * now (Date.now() unless given: LiveDuration passes its ticking clock).
- */
-export function formatDuration(
-    startedAt: string | null | undefined,
-    finishedAt: string | null | undefined,
-    now: number = Date.now(),
-): string {
-    if (!startedAt) return '—'
-    const end = finishedAt ? new Date(finishedAt).getTime() : now
-    const ms = end - new Date(startedAt).getTime()
-    if (ms < 0) return '—'
-    const s = Math.floor(ms / 1000)
-    const { t } = i18n.global
-    if (s < 60) return t('time.seconds', { n: s })
-    const m = Math.floor(s / 60)
-    if (m < 60) return t('time.minutesSeconds', { m, s: s % 60 })
-    const h = Math.floor(m / 60)
-    return t('time.hoursMinutes', { h, m: m % 60 })
-}
-
 /**
  * Restic's percent_done fraction as a 0–100 percentage. Restic divides the
  * bytes read by the bytes its initial scan counted, so files that grow during
@@ -117,12 +83,4 @@ export function checkPhaseLabel(phase: string): string {
 export function checkPercent(done: number, total: number): number {
     if (total <= 0) return 0
     return Math.min((done / total) * 100, 100)
-}
-
-/** Human-readable byte size string. */
-export function formatBytes(bytes: number): string {
-    if (bytes === 0) return '0 B'
-    const units = ['B', 'KB', 'MB', 'GB', 'TB']
-    const i = Math.floor(Math.log(bytes) / Math.log(1024))
-    return `${(bytes / Math.pow(1024, i)).toFixed(1)} ${units[i]}`
 }

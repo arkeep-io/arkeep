@@ -23,14 +23,14 @@ import { Badge } from '@/components/ui/badge'
 import { useAuthStore } from '@/stores/auth'
 import { AlertCircle, CalendarIcon, KeyRound, Loader2 } from '@lucide/vue'
 import { api, apiErrorMessage } from '@/services/api'
-import { formatDate } from '@/lib/jobUtils'
+import { formatDateTime, formatLongDate } from '@/lib/format'
 import type { ApiResponse, ApiToken, ApiTokenScope, CreatedApiToken } from '@/types'
 
 // ---------------------------------------------------------------------------
 // List
 // ---------------------------------------------------------------------------
 
-const { t, locale } = useI18n()
+const { t } = useI18n()
 const auth = useAuthStore()
 
 const tokens = ref<ApiToken[]>([])
@@ -136,10 +136,6 @@ const expiresOn = computed<Date | null>(() => {
     return new Date(Date.now() + Number(expiry.value) * 24 * 60 * 60 * 1000)
 })
 
-function formatDay(d: Date): string {
-    return d.toLocaleDateString(locale.value, { dateStyle: 'long' })
-}
-
 function openCreateDialog(): void {
     createForm.resetForm()
     createError.value = null
@@ -229,11 +225,11 @@ function isExpired(t: ApiToken): boolean {
                         </p>
                         <p class="text-xs text-muted-foreground">
                             <code>{{ token.hint }}…</code>
-                            · {{ t('apiTokens.createdOn', { date: formatDate(token.created_at) }) }}
-                            · {{ t('apiTokens.lastUsed', { value: token.last_used_at ? formatDate(token.last_used_at) : t('apiTokens.neverLower') }) }}
+                            · {{ t('apiTokens.createdOn', { date: formatDateTime(token.created_at) }) }}
+                            · {{ t('apiTokens.lastUsed', { value: token.last_used_at ? formatDateTime(token.last_used_at) : t('apiTokens.neverLower') }) }}
                             ·
                             <span :class="{ 'text-destructive': isExpired(token) }">
-                                {{ token.expires_at ? (isExpired(token) ? t('apiTokens.expiredOn', { date: formatDate(token.expires_at) }) : t('apiTokens.expiresOn', { date: formatDate(token.expires_at) })) : t('apiTokens.noExpiry') }}
+                                {{ token.expires_at ? (isExpired(token) ? t('apiTokens.expiredOn', { date: formatDateTime(token.expires_at) }) : t('apiTokens.expiresOn', { date: formatDateTime(token.expires_at) })) : t('apiTokens.noExpiry') }}
                             </span>
                         </p>
                     </div>
@@ -297,7 +293,7 @@ function isExpired(t: ApiToken): boolean {
                             </SelectContent>
                         </Select>
                         <FieldDescription v-if="expiry !== 'custom'">
-                            {{ expiresOn ? t('apiTokens.create.expiresOn', { date: formatDay(expiresOn) }) : t('apiTokens.create.neverExpires') }}
+                            {{ expiresOn ? t('apiTokens.create.expiresOn', { date: formatLongDate(expiresOn) }) : t('apiTokens.create.neverExpires') }}
                             {{ t('apiTokens.create.revokeAnytime') }}
                         </FieldDescription>
                     </Field>
@@ -312,7 +308,7 @@ function isExpired(t: ApiToken): boolean {
                                         expiryDateError ? 'border-destructive focus-visible:ring-destructive/30' : '',
                                     ]">
                                     <CalendarIcon class="size-4" />
-                                    {{ expiresOn ? formatDay(expiresOn) : t('apiTokens.pickDate') }}
+                                    {{ expiresOn ? formatLongDate(expiresOn) : t('apiTokens.pickDate') }}
                                 </Button>
                             </PopoverTrigger>
                             <PopoverContent class="w-auto p-0" align="start">

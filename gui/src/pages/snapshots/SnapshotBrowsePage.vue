@@ -18,7 +18,7 @@ import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import RestoreSheet from '@/components/snapshots/RestoreSheet.vue'
 import SnapshotFileTree from '@/components/snapshots/SnapshotFileTree.vue'
-import { formatDate } from '@/lib/jobUtils'
+import { formatDateTime } from '@/lib/format'
 import { api, apiErrorMessage } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
 import type { ApiResponse, Snapshot, SnapshotBrowseResponse, SnapshotFileEntry } from '@/types'
@@ -140,7 +140,7 @@ onMounted(fetchSnapshot)
                         </div>
                         <p class="mt-0.5 text-sm text-muted-foreground">
                             <span v-if="snapshot.policy_name">{{ snapshot.policy_name }} · </span>
-                            {{ snapshot.destination_name }} · {{ formatDate(snapshot.created_at) }}
+                            {{ snapshot.destination_name }} · {{ formatDateTime(snapshot.created_at) }}
                             <span v-if="snapshot.hostname"> · {{ snapshot.hostname }}</span>
                         </p>
                     </template>

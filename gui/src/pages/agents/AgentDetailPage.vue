@@ -55,6 +55,7 @@ import {
     componentToString,
     type ChartConfig,
 } from '@/components/ui/chart'
+import TimeAgo from '@/components/shared/TimeAgo.vue'
 
 defineOptions({ inheritAttrs: false })
 
@@ -65,7 +66,7 @@ defineOptions({ inheritAttrs: false })
 const route = useRoute()
 const router = useRouter()
 const authStore = useAuthStore()
-const { t, locale } = useI18n()
+const { t } = useI18n()
 const agentId = route.params.id as string
 
 // ---------------------------------------------------------------------------
@@ -225,26 +226,6 @@ async function confirmResetIdentity() {
 }
 
 // ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
-function formatLastSeen(lastSeenAt: string | null): string {
-    if (!lastSeenAt) return '—'
-    const date = new Date(lastSeenAt)
-    if (isNaN(date.getTime())) return '—'
-    const diff = Math.floor((Date.now() - date.getTime()) / 1000)
-    if (diff < 60) return t('agents.lastSeenSeconds', { n: diff })
-    if (diff < 3600) return t('agents.lastSeenMinutes', { n: Math.floor(diff / 60) })
-    if (diff < 86400) return t('agents.lastSeenHours', { n: Math.floor(diff / 3600) })
-    return date.toLocaleDateString(locale.value)
-}
-
-function formatDate(date: string | null): string {
-    if (!date) return '—'
-    return new Date(date).toLocaleString(locale.value)
-}
-
-// ---------------------------------------------------------------------------
 // Chart configuration — colours from the design-system palette
 // ---------------------------------------------------------------------------
 
@@ -349,7 +330,9 @@ useLiveRefresh((c) => c.type === 'agents' && (c.id === agentId || c.id === ''), 
         <Alert v-if="!loading && mergedAgent?.status === 'offline'" variant="warning">
             <WifiOff class="h-4 w-4" />
             <AlertDescription>
-                {{ t('agentDetail.offline', { time: formatLastSeen(mergedAgent.last_seen_at) }) }}
+                <i18n-t keypath="agentDetail.offline" tag="span" scope="global">
+                    <template #time><TimeAgo :value="mergedAgent.last_seen_at" /></template>
+                </i18n-t>
             </AlertDescription>
         </Alert>
 
@@ -377,11 +360,11 @@ useLiveRefresh((c) => c.type === 'agents' && (c.id === agentId || c.id === ''), 
             </div>
             <div class="p-4 border rounded-md">
                 <p class="text-xs text-muted-foreground uppercase tracking-wide mb-1">{{ t('agentDetail.lastSeen') }}</p>
-                <p class="text-sm font-medium">{{ formatLastSeen(mergedAgent.last_seen_at) }}</p>
+                <p class="text-sm font-medium"><TimeAgo :value="mergedAgent.last_seen_at" /></p>
             </div>
             <div class="p-4 border rounded-md">
                 <p class="text-xs text-muted-foreground uppercase tracking-wide mb-1">{{ t('agentDetail.registered') }}</p>
-                <p class="text-sm font-medium">{{ formatDate(mergedAgent.created_at) }}</p>
+                <p class="text-sm font-medium"><TimeAgo :value="mergedAgent.created_at" mode="absolute" /></p>
             </div>
         </div>
 
@@ -506,10 +489,10 @@ useLiveRefresh((c) => c.type === 'agents' && (c.id === agentId || c.id === ''), 
                                     <StatusBadge v-bind="jobBadge(job.status)" />
                                 </TableCell>
                                 <TableCell class="text-sm text-muted-foreground">
-                                    {{ formatDate((job as any).started_at) }}
+                                    <TimeAgo :value="(job as any).started_at" />
                                 </TableCell>
                                 <TableCell class="text-sm text-muted-foreground">
-                                    {{ formatDate((job as any).finished_at ?? (job as any).ended_at) }}
+                                    <TimeAgo :value="(job as any).finished_at ?? (job as any).ended_at" />
                                 </TableCell>
                             </TableRow>
                         </template>

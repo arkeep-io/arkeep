@@ -14,6 +14,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { Separator } from '@/components/ui/separator'
 import { Loader2, RefreshCw, Trash2 } from '@lucide/vue'
 import { api, apiErrorMessage } from '@/services/api'
+import { formatCount } from '@/lib/format'
 import UnsavedChangesBar from '@/components/shared/UnsavedChangesBar.vue'
 import type { ApiResponse, LogRetentionSettings } from '@/types'
 
@@ -30,7 +31,7 @@ const pruneMessage = ref<string | null>(null)
 // Mirrors maxRetentionDays on the server (10 years). An empty field is an
 // error rather than 0, which keeps the lines forever.
 const retentionDays = integerInRange(0, 3650)
-const { t, locale } = useI18n()
+const { t } = useI18n()
 
 const { handleSubmit, resetForm, isSubmitting, meta } = useForm({
     validationSchema: toTypedSchema(z.object({
@@ -98,7 +99,7 @@ async function pruneNow() {
             method: 'POST',
         })
         pruneMessage.value = t('settingsLogRetention.pruneDone', {
-            count: res.data.deleted.toLocaleString(locale.value),
+            count: formatCount(res.data.deleted),
         })
         setTimeout(() => { pruneMessage.value = null }, 6000)
     } catch (e: any) {

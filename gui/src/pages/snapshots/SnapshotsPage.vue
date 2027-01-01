@@ -46,6 +46,8 @@ import type { ApiResponse, Destination, PaginatedResponse, Snapshot, SyncDestina
 import { summariseSync } from '@/lib/syncSummary'
 import RestoreSheet from '@/components/snapshots/RestoreSheet.vue'
 import SnapshotDetailsSheet from '@/components/snapshots/SnapshotDetailsSheet.vue'
+import { EMPTY_VALUE, formatBytes } from '@/lib/format'
+import TimeAgo from '@/components/shared/TimeAgo.vue'
 
 // ---------------------------------------------------------------------------
 // Types
@@ -61,7 +63,7 @@ interface SnapshotListResponse {
 // ---------------------------------------------------------------------------
 
 const authStore = useAuthStore()
-const { t, locale } = useI18n()
+const { t } = useI18n()
 
 const snapshots = ref<Snapshot[]>([])
 const total = ref(0)
@@ -98,22 +100,6 @@ const deleteLoading = ref(false)
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
-
-function formatBytes(bytes: number): string {
-    if (bytes === 0) return '0 B'
-    const k = 1024
-    const sizes = ['B', 'KB', 'MB', 'GB', 'TB']
-    const i = Math.floor(Math.log(bytes) / Math.log(k))
-    return `${parseFloat((bytes / Math.pow(k, i)).toFixed(1))} ${sizes[i]}`
-}
-
-function formatDate(iso: string | null): string {
-    if (!iso) return '—'
-    return new Date(iso).toLocaleString(locale.value, {
-        dateStyle: 'medium',
-        timeStyle: 'short',
-    })
-}
 
 function abbreviate(id: string | undefined): string {
     if (!id) return '—'
@@ -449,13 +435,13 @@ useLiveRefresh('snapshots', fetchSnapshots)
                                 </RouterLink>
                             </TableCell>
                             <TableCell class="text-sm text-muted-foreground">
-                                {{ snapshot.summary ? formatBytes(snapshot.summary.total_bytes_processed) : '—' }}
+                                {{ snapshot.summary ? formatBytes(snapshot.summary.total_bytes_processed) : EMPTY_VALUE }}
                             </TableCell>
                             <TableCell class="text-sm text-muted-foreground">
                                 {{ formatBytes(snapshot.size_bytes) }}
                             </TableCell>
                             <TableCell class="text-sm text-muted-foreground">
-                                {{ formatDate(snapshot.created_at) }}
+                                <TimeAgo :value="snapshot.created_at" />
                             </TableCell>
 
                             <!-- Actions dropdown — details for everyone, restore/delete for admins -->

@@ -42,6 +42,7 @@ import UpgradeIndicator from '@/components/shared/UpgradeIndicator.vue'
 import SortableTableHead from '@/components/shared/SortableTableHead.vue'
 import { useListSort } from '@/composables/useListSort'
 import { useUpdateStore } from '@/stores/update'
+import TimeAgo from '@/components/shared/TimeAgo.vue'
 
 // The list endpoint returns { items, total } — not aligned with PaginatedResponse
 // in types/index.ts which reflects a different shape. We type it inline here.
@@ -57,7 +58,7 @@ interface AgentListResponse {
 const router = useRouter()
 const updateStore = useUpdateStore()
 const authStore = useAuthStore()
-const { t, locale } = useI18n()
+const { t } = useI18n()
 
 const agents = ref<Agent[]>([])
 const total = ref(0)
@@ -211,18 +212,6 @@ function openEditSheet(agent: Agent) {
 // Helpers
 // ---------------------------------------------------------------------------
 
-function formatLastSeen(lastSeenAt: string | null): string {
-    if (!lastSeenAt) return '—'
-    const date = new Date(lastSeenAt)
-    if (isNaN(date.getTime())) return '—'
-    const now = Date.now()
-    const diff = Math.floor((now - date.getTime()) / 1000)
-    if (diff < 60) return t('agents.lastSeenSeconds', { n: diff })
-    if (diff < 3600) return t('agents.lastSeenMinutes', { n: Math.floor(diff / 60) })
-    if (diff < 86400) return t('agents.lastSeenHours', { n: Math.floor(diff / 3600) })
-    return date.toLocaleDateString(locale.value)
-}
-
 // Returns true when the agent's version is older than the latest known release.
 function isAgentOutdated(agentVersion: string): boolean {
     const latest = updateStore.latestVersion
@@ -361,7 +350,7 @@ useLiveRefresh('agents', fetchAgents)
                                 <StatusBadge v-bind="agentBadge(agent.status)" />
                             </TableCell>
                             <TableCell class="text-sm text-muted-foreground">
-                                {{ formatLastSeen(agent.last_seen_at) }}
+                                <TimeAgo :value="agent.last_seen_at" />
                             </TableCell>
 
                             <!-- Actions dropdown — stopPropagation so row click doesn't fire -->

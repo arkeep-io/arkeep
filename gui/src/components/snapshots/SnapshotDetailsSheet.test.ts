@@ -43,9 +43,9 @@ describe('SnapshotDetailsSheet', () => {
     expect(rows(wrapper, 'Snapshot')['Snapshot ID']).toBe('8725bff10a20eaab')
     expect(rows(wrapper, 'Backup').Duration).toBe('1m 30s')
     expect(rows(wrapper, 'Data')).toEqual({
-      Processed: '5.0 MB',
-      Added: '3.0 KB',
-      'Stored (compressed)': '2.0 KB',
+      Processed: '5 MB',
+      Added: '3 KB',
+      'Stored (compressed)': '2 KB',
     })
     expect(rows(wrapper, 'Files')).toEqual({
       Processed: (1515).toLocaleString(),
@@ -62,6 +62,6 @@ describe('SnapshotDetailsSheet', () => {
     expect(wrapper.find('[data-testid="no-summary"]').exists()).toBe(true)
     expect(rows(wrapper, 'Backup')).toEqual({})
     expect(rows(wrapper, 'Files')).toEqual({})
-    expect(rows(wrapper, 'Data')).toEqual({ 'Stored (compressed)': '2.0 KB' })
+    expect(rows(wrapper, 'Data')).toEqual({ 'Stored (compressed)': '2 KB' })
   })
 })

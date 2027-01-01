@@ -43,9 +43,11 @@ import { useLiveRefresh, type FetchOptions } from '@/composables/useLiveRefresh'
 import { requestOrder } from '@/lib/requestOrder'
 import { api, apiErrorMessage } from '@/services/api'
 import type { ApiResponse, Job, JobStatus, JobType } from '@/types'
-import { jobBadge, jobTypeLabel, formatDate } from '@/lib/jobUtils'
+import { jobBadge, jobTypeLabel } from '@/lib/jobUtils'
+import { formatDateTime } from '@/lib/format'
 import StatusBadge from '@/components/shared/StatusBadge.vue'
 import LiveDuration from '@/components/shared/LiveDuration.vue'
+import TimeAgo from '@/components/shared/TimeAgo.vue'
 
 // ---------------------------------------------------------------------------
 // Types
@@ -176,7 +178,7 @@ async function confirmBulkCancel() {
         const result = await runBulk(selected.value,
             (job) => api(`/api/v1/jobs/${job.id}/cancel`, { method: 'POST' }), t('bulk.failedFallback'))
         bulkSummary.value = summarize(t('jobDetail.cancelJob'), result,
-            (job) => `${job.policy_name || jobTypeLabel(job.type)} (${formatDate(job.created_at)})`)
+            (job) => `${job.policy_name || jobTypeLabel(job.type)} (${formatDateTime(job.created_at)})`)
         keep(result.failed.map((f) => f.item))
         await fetchJobs({ quiet: true })
     } finally {
@@ -328,7 +330,7 @@ useLiveRefresh('jobs', fetchJobs)
                                 <StatusBadge v-bind="jobBadge(job.status)" />
                             </TableCell>
                             <TableCell class="text-sm text-muted-foreground">
-                                {{ formatDate(job.started_at) }}
+                                <TimeAgo :value="job.started_at" />
                             </TableCell>
                             <TableCell class="text-sm text-muted-foreground font-mono">
                                 <LiveDuration :started-at="job.started_at" :ended-at="job.ended_at" :live="job.status === 'running'" />

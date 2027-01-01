@@ -5,7 +5,7 @@
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Badge } from '@/components/ui/badge'
-import { formatDate } from '@/lib/jobUtils'
+import { formatDateTime } from '@/lib/format'
 import type { DestinationMaintenance } from '@/types'
 
 const props = defineProps<{ maintenance: DestinationMaintenance }>()
@@ -13,7 +13,7 @@ const props = defineProps<{ maintenance: DestinationMaintenance }>()
 const { t } = useI18n()
 
 const title = computed(() => {
-    const since = formatDate(props.maintenance.since)
+    const since = formatDateTime(props.maintenance.since)
     return props.maintenance.by
         ? t('repair.maintenance.sinceWithBy', { since, by: props.maintenance.by })
         : t('repair.maintenance.since', { since })

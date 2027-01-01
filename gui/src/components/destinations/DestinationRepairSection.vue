@@ -34,7 +34,8 @@ import {
 import { AlertTriangle, Loader2, Play, Wrench } from '@lucide/vue'
 import { api, apiErrorMessage } from '@/services/api'
 import type { ApiResponse, Destination, Job, RepairAction, RepairParams, RepairRequest, RepairResponse } from '@/types'
-import { jobBadge, formatDate } from '@/lib/jobUtils'
+import { jobBadge } from '@/lib/jobUtils'
+import { formatDateTime } from '@/lib/format'
 import MaintenanceBadge from '@/components/destinations/MaintenanceBadge.vue'
 import StatusBadge from '@/components/shared/StatusBadge.vue'
 import {
@@ -244,7 +245,7 @@ function selectAction(value: unknown) {
         <div class="flex flex-col gap-2">
             <template v-if="maintenance">
                 <p class="text-sm text-muted-foreground" data-testid="maintenance-status">
-                    {{ maintenance.by ? t('repair.maintenance.sinceWithBy', { since: formatDate(maintenance.since), by: maintenance.by }) : t('repair.maintenance.since', { since: formatDate(maintenance.since) }) }}
+                    {{ maintenance.by ? t('repair.maintenance.sinceWithBy', { since: formatDateTime(maintenance.since), by: maintenance.by }) : t('repair.maintenance.since', { since: formatDateTime(maintenance.since) }) }}
                     {{ t('repair.maintenance.blockedHelp') }}
                     <template v-if="!maintenance.effective"> {{ t('repair.maintenance.effectiveLater') }}</template>
                     <template v-if="maintenance.repair_job_id">

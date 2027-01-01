@@ -3,7 +3,7 @@
 // up every second while it runs, from the browser's clock alone.
 import { computed } from 'vue'
 import { useNow } from '@/composables/useNow'
-import { formatDuration } from '@/lib/jobUtils'
+import { formatElapsed } from '@/lib/format'
 
 const props = withDefaults(defineProps<{
     startedAt: string | null | undefined
@@ -15,7 +15,7 @@ const props = withDefaults(defineProps<{
 
 const running = computed(() => props.live && !!props.startedAt && !props.endedAt)
 const now = useNow(running)
-const text = computed(() => formatDuration(props.startedAt, props.endedAt, running.value ? now.value : undefined))
+const text = computed(() => formatElapsed(props.startedAt, props.endedAt, running.value ? now.value : undefined))
 </script>
 
 <template>
